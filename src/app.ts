@@ -6,6 +6,7 @@ import { env } from './config/env';
 import { redis } from './config/redis';
 import { authRouter } from './modules/auth/auth.routes';
 import { evalRouter } from './modules/eval/eval.routes';
+import { ordersRouter } from './modules/orders/orders.routes';
 import { errorHandler, notFoundHandler } from './shared/errors';
 
 export const app = express();
@@ -42,6 +43,7 @@ app.get('/health', async (_req: Request, res: Response) => {
 });
 
 app.use('/api/auth', authRouter);
+app.use('/api/orders', ordersRouter);
 
 if (env.ENABLE_EVAL_HOOKS) {
   app.use('/api/eval', evalRouter);
