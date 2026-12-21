@@ -2,7 +2,10 @@ import cors from 'cors';
 import express, { type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { prisma } from './config/db';
+import { env } from './config/env';
 import { redis } from './config/redis';
+import { authRouter } from './modules/auth/auth.routes';
+import { evalRouter } from './modules/eval/eval.routes';
 import { errorHandler, notFoundHandler } from './shared/errors';
 
 export const app = express();
@@ -37,6 +40,12 @@ app.get('/health', async (_req: Request, res: Response) => {
     checks,
   });
 });
+
+app.use('/api/auth', authRouter);
+
+if (env.ENABLE_EVAL_HOOKS) {
+  app.use('/api/eval', evalRouter);
+}
 
 app.use(notFoundHandler);
 app.use(errorHandler);
