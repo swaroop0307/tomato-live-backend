@@ -1,0 +1,33 @@
+import { Router } from "express";
+import {
+  acceptOrder,
+  cancelOrder,
+  createOrder,
+  deliverOrder,
+  getOrderById,
+  getOrderEvents,
+  listOrders,
+  pickupOrder,
+  readyOrder,
+} from "../controllers/orders.controller.js";
+import { requireAuth, requireRole } from "../middlewares/auth.middleware.js";
+
+const router = Router();
+
+router.use(requireAuth);
+
+router.post("/", requireRole("CUSTOMER"), createOrder);
+router.get("/", listOrders);
+router.get("/:id", getOrderById);
+router.get("/:id/events", getOrderEvents);
+router.post("/:id/accept", requireRole("RESTAURANT", "ADMIN"), acceptOrder);
+router.post("/:id/ready", requireRole("RESTAURANT", "ADMIN"), readyOrder);
+router.post("/:id/pickup", requireRole("RIDER", "ADMIN"), pickupOrder);
+router.post("/:id/deliver", requireRole("RIDER", "ADMIN"), deliverOrder);
+router.post(
+  "/:id/cancel",
+  requireRole("CUSTOMER", "RESTAURANT", "ADMIN"),
+  cancelOrder
+);
+
+export { router as ordersRouter };
