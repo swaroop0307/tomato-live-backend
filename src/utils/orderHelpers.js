@@ -36,6 +36,15 @@ export function serializeOrder(order) {
   };
 }
 
+export function formatOrderResponse(order) {
+  return {
+    id: order.id,
+    status: order.status,
+    total: order.total,
+    order,
+  };
+}
+
 export function computeTotalCents(items) {
   return items.reduce(
     (sum, item) => sum + Math.round(item.unitPrice * 100) * item.quantity,

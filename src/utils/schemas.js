@@ -62,7 +62,16 @@ export const actorSchema = z
   .superRefine(validateRestaurantCoords);
 
 export const createActorsSchema = z.object({
-  actors: z.array(actorSchema).min(1, "At least one actor is required"),
+  riders: z.number().int().min(0).max(500).default(0),
+  restaurants: z.number().int().min(0).max(500).default(0),
+  customers: z.number().int().min(0).max(500).default(0),
+  near: z
+    .object({
+      lat: z.number().finite().min(-90).max(90),
+      lng: z.number().finite().min(-180).max(180),
+    })
+    .default({ lat: 12.9716, lng: 77.5946 }),
+  rider_capacity: z.number().int().min(1).max(20).default(2),
 });
 
 // Order schemas
@@ -104,22 +113,30 @@ export const orderIdParamSchema = z.object({
   id: z.uuid("Order id must be a valid UUID"),
 });
 
+export const updateOrderStatusSchema = z.object({
+  status: z.enum(["ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"]),
+  version: z.number().int().positive().optional(),
+  reason: z.string().trim().max(500).optional(),
+});
+
 // Payment schemas
 export const paymentWebhookSchema = z.object({
-  eventId: z.string().trim().min(1, "eventId is required").max(128),
-  orderId: z.uuid("orderId must be a valid UUID"),
-  eventType: z.enum(["PAYMENT_SUCCEEDED", "PAYMENT_FAILED"]),
-  amount: z.union([
-    z.number().finite().positive("amount must be greater than 0"),
-    z
-      .string()
-      .trim()
-      .regex(/^\d+(\.\d{1,2})?$/, "amount must be a valid positive decimal")
-      .transform((value) => Number(value))
-      .refine((value) => Number.isFinite(value) && value > 0, {
-        message: "amount must be greater than 0",
-      }),
-  ]),
+  id: z.string().trim().min(1, "id is required").max(128),
+  type: z.enum(["payment.succeeded", "payment.failed"]),
+  data: z.object({
+    order_id: z.uuid("data.order_id must be a valid UUID"),
+    amount: z.union([
+      z.number().finite().positive("amount must be greater than 0"),
+      z
+        .string()
+        .trim()
+        .regex(/^\d+(\.\d{1,2})?$/, "amount must be a valid positive decimal")
+        .transform((value) => Number(value))
+        .refine((value) => Number.isFinite(value) && value > 0, {
+          message: "amount must be greater than 0",
+        }),
+    ]),
+  }),
 });
 
 export const paymentOrderIdParamSchema = z.object({

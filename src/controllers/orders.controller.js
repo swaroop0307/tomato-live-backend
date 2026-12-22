@@ -27,6 +27,7 @@ import {
   computeRequestHash,
   computeTotalCents,
   formatCents,
+  formatOrderResponse,
   serializeOrder,
 } from "../utils/orderHelpers.js";
 import {
@@ -35,6 +36,7 @@ import {
   listOrdersQuerySchema,
   orderIdParamSchema,
   transitionBodySchema,
+  updateOrderStatusSchema,
 } from "../utils/schemas.js";
 import {
   validateBody,
@@ -276,7 +278,7 @@ async function transitionOrder(user, orderId, action, options = {}) {
 
     const refreshed = await findOrderByIdWithSummaryOrThrow(order.id, tx);
 
-    return { order: serializeOrder(refreshed) };
+    return formatOrderResponse(serializeOrder(refreshed));
   });
 }
 
@@ -344,7 +346,7 @@ export const createOrder = asyncHandler(async (req, res) => {
         tx
       );
 
-      const responseBody = { order: serializeOrder(createdOrder) };
+      const responseBody = formatOrderResponse(serializeOrder(createdOrder));
 
       if (idempotencyKey) {
         await createIdempotencyKey(
@@ -442,12 +444,12 @@ export const getOrderById = asyncHandler(async (req, res) => {
   assertOrderOwnership(req.user, order);
 
   const { orderEvents, ...orderData } = order;
-  res.status(200).json({
-    order: {
+  res.status(200).json(
+    formatOrderResponse({
       ...serializeOrder(orderData),
       events: orderEvents,
-    },
-  });
+    })
+  );
 });
 
 export const getOrderEvents = asyncHandler(async (req, res) => {
@@ -489,6 +491,32 @@ function createTransitionHandler(action, bodySchema = transitionBodySchema) {
     res.status(200).json(result);
   });
 }
+
+const STATUS_TO_ACTION = {
+  ACCEPTED: "accept",
+  READY: "ready",
+  PICKED_UP: "pickup",
+  DELIVERED: "deliver",
+  CANCELLED: "cancel",
+};
+
+export const updateOrderStatus = asyncHandler(async (req, res) => {
+  if (!req.user) {
+    throw new ApiError(401, "UNAUTHORIZED", "Authentication required");
+  }
+  const { id } = validateParams(
+    orderIdParamSchema,
+    req.params,
+    "Invalid order ID"
+  );
+  const body = validateBody(updateOrderStatusSchema, req.body);
+  const action = STATUS_TO_ACTION[body.status];
+  const result = await transitionOrder(req.user, id, action, {
+    version: body.version,
+    reason: body.reason,
+  });
+  res.status(200).json(result);
+});
 
 export const acceptOrder = createTransitionHandler("accept");
 export const readyOrder = createTransitionHandler("ready");

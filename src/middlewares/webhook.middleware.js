@@ -3,10 +3,56 @@ import { env } from "../constants.js";
 import { ApiError } from "../utils/ApiError.js";
 
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
+const TIMESTAMP_REGEX = /^\d+$/;
+const MAX_TIMESTAMP_SKEW_SECONDS = 300;
+
+function invalidSignature() {
+  return new ApiError(
+    401,
+    "INVALID_WEBHOOK_SIGNATURE",
+    "Invalid webhook signature"
+  );
+}
 
 /**
- * Verifies the HMAC-SHA256 signature of the raw JSON webhook body.
- * Accepts either a raw 64-char hex digest or `sha256=<hex>`.
+ * Parses `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`.
+ */
+function parseSignatureHeader(headerValue) {
+  const parts = {};
+  for (const segment of headerValue.split(",")) {
+    const eqIndex = segment.indexOf("=");
+    if (eqIndex === -1) {
+      return null;
+    }
+    const key = segment.slice(0, eqIndex).trim();
+    const value = segment.slice(eqIndex + 1).trim();
+    if (!key || !value) {
+      return null;
+    }
+    parts[key] = value;
+  }
+
+  const timestampStr = parts.t;
+  const v1Hex = parts.v1?.toLowerCase();
+
+  if (!timestampStr || !TIMESTAMP_REGEX.test(timestampStr)) {
+    return null;
+  }
+  if (!v1Hex || !SHA256_HEX_REGEX.test(v1Hex)) {
+    return null;
+  }
+
+  const timestamp = Number(timestampStr);
+  if (!Number.isSafeInteger(timestamp)) {
+    return null;
+  }
+
+  return { timestampStr, timestamp, v1Hex };
+}
+
+/**
+ * Verifies `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`
+ * using constant-time comparison and a 300-second replay window.
  */
 export function verifyPaymentWebhook(req, _res, next) {
   if (!env.PAYMENT_WEBHOOK_SECRET) {
@@ -20,50 +66,38 @@ export function verifyPaymentWebhook(req, _res, next) {
     return;
   }
 
-  const rawSignature = req.header("x-webhook-signature");
-  if (!rawSignature || !Buffer.isBuffer(req.rawBody)) {
-    next(
-      new ApiError(
-        401,
-        "INVALID_WEBHOOK_SIGNATURE",
-        "Invalid webhook signature"
-      )
-    );
+  const rawHeader = req.get("x-signature");
+  if (!rawHeader || !Buffer.isBuffer(req.rawBody)) {
+    next(invalidSignature());
     return;
   }
 
-  const trimmed = rawSignature.trim().toLowerCase();
-  const normalizedHex = trimmed.startsWith("sha256=")
-    ? trimmed.slice("sha256=".length)
-    : trimmed;
-
-  if (!SHA256_HEX_REGEX.test(normalizedHex)) {
-    next(
-      new ApiError(
-        401,
-        "INVALID_WEBHOOK_SIGNATURE",
-        "Invalid webhook signature"
-      )
-    );
+  const parsed = parseSignatureHeader(rawHeader);
+  if (!parsed) {
+    next(invalidSignature());
     return;
   }
 
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - parsed.timestamp) > MAX_TIMESTAMP_SKEW_SECONDS) {
+    next(invalidSignature());
+    return;
+  }
+
+  const signedPayload = Buffer.concat([
+    Buffer.from(`${parsed.timestampStr}.`),
+    req.rawBody,
+  ]);
   const expectedDigest = createHmac("sha256", env.PAYMENT_WEBHOOK_SECRET)
-    .update(req.rawBody)
+    .update(signedPayload)
     .digest();
-  const providedDigest = Buffer.from(normalizedHex, "hex");
+  const providedDigest = Buffer.from(parsed.v1Hex, "hex");
 
   if (
     providedDigest.length !== expectedDigest.length ||
     !timingSafeEqual(providedDigest, expectedDigest)
   ) {
-    next(
-      new ApiError(
-        401,
-        "INVALID_WEBHOOK_SIGNATURE",
-        "Invalid webhook signature"
-      )
-    );
+    next(invalidSignature());
     return;
   }
 

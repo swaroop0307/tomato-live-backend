@@ -20,10 +20,14 @@ import {
 import { validateBody, validateParams } from "../utils/validate.js";
 
 export const handlePaymentWebhook = asyncHandler(async (req, res) => {
-  const { eventId, orderId, eventType, amount } = validateBody(
-    paymentWebhookSchema,
-    req.body
-  );
+  const payload = validateBody(paymentWebhookSchema, req.body);
+  const eventId = payload.id;
+  const orderId = payload.data.order_id;
+  const amount = payload.data.amount;
+  const eventType =
+    payload.type === "payment.succeeded"
+      ? "PAYMENT_SUCCEEDED"
+      : "PAYMENT_FAILED";
   const amountCents = Math.round(amount * 100);
   const amountString = (amountCents / 100).toFixed(2);
   const targetStatus = eventType === "PAYMENT_SUCCEEDED" ? "PAID" : "FAILED";

@@ -9,6 +9,7 @@ import {
   listOrders,
   pickupOrder,
   readyOrder,
+  updateOrderStatus,
 } from "../controllers/orders.controller.js";
 import { requireAuth, requireRole } from "../middlewares/auth.middleware.js";
 
@@ -20,6 +21,7 @@ router.post("/", requireRole("CUSTOMER"), createOrder);
 router.get("/", listOrders);
 router.get("/:id", getOrderById);
 router.get("/:id/events", getOrderEvents);
+router.post("/:id/status", updateOrderStatus);
 router.post("/:id/accept", requireRole("RESTAURANT", "ADMIN"), acceptOrder);
 router.post("/:id/ready", requireRole("RESTAURANT", "ADMIN"), readyOrder);
 router.post("/:id/pickup", requireRole("RIDER", "ADMIN"), pickupOrder);

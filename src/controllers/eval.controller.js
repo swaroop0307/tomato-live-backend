@@ -10,113 +10,112 @@ import { createActorsSchema } from "../utils/schemas.js";
 import { validateBody } from "../utils/validate.js";
 
 export const upsertActors = asyncHandler(async (req, res) => {
-  const { actors } = validateBody(createActorsSchema, req.body);
+  const {
+    riders: riderCount,
+    restaurants: restaurantCount,
+    customers: customerCount,
+    near,
+    rider_capacity: riderCapacity,
+  } = validateBody(createActorsSchema, req.body);
 
-  // Pre-hash passwords outside the transaction to avoid DB timeout delays.
-  const prepared = await Promise.all(
-    actors.map(async (actor) => {
-      const email = actor.email.trim().toLowerCase();
-      const createPasswordHash = await hashPassword(
-        actor.password ?? randomUUID()
-      );
-      const updatePasswordHash = actor.password
-        ? createPasswordHash
-        : undefined;
-      return { actor, email, createPasswordHash, updatePasswordHash };
-    })
-  );
+  const runId = randomUUID();
+  // Hash a single shared random password outside the transaction so seeding stays fast.
+  const passwordHash = await hashPassword(randomUUID());
+  const now = new Date();
 
-  const upsertedActors = await prisma.$transaction(async (tx) => {
-    const results = [];
-
-    for (const {
-      actor,
-      email,
-      createPasswordHash,
-      updatePasswordHash,
-    } of prepared) {
-      const defaultName = actor.name ?? email.split("@")[0];
-
+  const created = await prisma.$transaction(async (tx) => {
+    const riders = [];
+    for (let i = 1; i <= riderCount; i += 1) {
+      const email = `eval-rider-${runId}-${i}@tomato.test`;
+      const name = `Eval Rider ${i}`;
       const user = await upsertUser(
         {
           email,
+          create: { email, passwordHash, name, role: "RIDER" },
+          update: { name, role: "RIDER" },
+        },
+        tx
+      );
+      const rider = await upsertRider(
+        {
+          id: user.id,
           create: {
-            email,
-            passwordHash: createPasswordHash,
-            name: defaultName,
-            role: actor.role,
+            id: user.id,
+            capacity: riderCapacity,
+            lastLat: near.lat,
+            lastLng: near.lng,
+            lastSeenAt: now,
           },
           update: {
-            role: actor.role,
-            ...(actor.name !== undefined ? { name: actor.name } : {}),
-            ...(updatePasswordHash !== undefined
-              ? { passwordHash: updatePasswordHash }
-              : {}),
+            capacity: riderCapacity,
+            lastLat: near.lat,
+            lastLng: near.lng,
+            lastSeenAt: now,
           },
         },
         tx
       );
-
       const token = signToken({
         id: user.id,
         email: user.email,
         name: user.name,
         role: user.role,
       });
-
-      if (actor.role === "RESTAURANT") {
-        const restaurant = await upsertRestaurant(
-          {
-            id: user.id,
-            create: {
-              id: user.id,
-              name: user.name,
-              lat: actor.lat,
-              lng: actor.lng,
-            },
-            update: {
-              name: user.name,
-              lat: actor.lat,
-              lng: actor.lng,
-            },
-          },
-          tx
-        );
-
-        results.push({ ...user, token, restaurant });
-        continue;
-      }
-
-      if (actor.role === "RIDER") {
-        const rider = await upsertRider(
-          {
-            id: user.id,
-            create: {
-              id: user.id,
-              capacity: actor.capacity ?? 2,
-              lastLat: actor.lat ?? null,
-              lastLng: actor.lng ?? null,
-            },
-            update: {
-              ...(actor.capacity !== undefined
-                ? { capacity: actor.capacity }
-                : {}),
-              ...(actor.lat !== undefined ? { lastLat: actor.lat } : {}),
-              ...(actor.lng !== undefined ? { lastLng: actor.lng } : {}),
-            },
-          },
-          tx
-        );
-
-        results.push({ ...user, token, rider });
-        continue;
-      }
-
-      results.push({ ...user, token });
+      riders.push({ id: user.id, token, capacity: rider.capacity });
     }
 
-    return results;
+    const restaurants = [];
+    for (let i = 1; i <= restaurantCount; i += 1) {
+      const email = `eval-restaurant-${runId}-${i}@tomato.test`;
+      const name = `Eval Restaurant ${i}`;
+      const user = await upsertUser(
+        {
+          email,
+          create: { email, passwordHash, name, role: "RESTAURANT" },
+          update: { name, role: "RESTAURANT" },
+        },
+        tx
+      );
+      await upsertRestaurant(
+        {
+          id: user.id,
+          create: { id: user.id, name, lat: near.lat, lng: near.lng },
+          update: { name, lat: near.lat, lng: near.lng },
+        },
+        tx
+      );
+      const token = signToken({
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+      });
+      restaurants.push({ id: user.id, token });
+    }
+
+    const customers = [];
+    for (let i = 1; i <= customerCount; i += 1) {
+      const email = `eval-customer-${runId}-${i}@tomato.test`;
+      const name = `Eval Customer ${i}`;
+      const user = await upsertUser(
+        {
+          email,
+          create: { email, passwordHash, name, role: "CUSTOMER" },
+          update: { name, role: "CUSTOMER" },
+        },
+        tx
+      );
+      const token = signToken({
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+      });
+      customers.push({ id: user.id, token });
+    }
+
+    return { riders, restaurants, customers };
   });
 
-  res.status(201).json({ actors: upsertedActors });
+  res.status(201).json(created);
 });
