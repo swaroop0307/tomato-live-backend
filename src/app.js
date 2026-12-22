@@ -11,12 +11,19 @@ import {
 import { authRouter } from "./routes/auth.routes.js";
 import { evalRouter } from "./routes/eval.routes.js";
 import { ordersRouter } from "./routes/orders.routes.js";
+import { paymentsRouter } from "./routes/payments.routes.js";
 
 export const app = express();
 
 app.use(helmet());
 app.use(cors());
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 
 app.get("/health", async (_req, res) => {
   const checks = {
@@ -47,6 +54,7 @@ app.get("/health", async (_req, res) => {
 
 app.use("/api/auth", authRouter);
 app.use("/api/orders", ordersRouter);
+app.use("/api/payments", paymentsRouter);
 
 if (env.ENABLE_EVAL_HOOKS) {
   app.use("/api/eval", evalRouter);

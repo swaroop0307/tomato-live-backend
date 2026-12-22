@@ -98,3 +98,20 @@ export function atomicUpdateOrderStatus(
     data,
   });
 }
+
+export function updateOrderPaymentStatus(
+  { id, expectedVersion, paymentStatus, paidAt },
+  tx = prisma
+) {
+  return tx.order.updateMany({
+    where: {
+      id,
+      version: expectedVersion,
+    },
+    data: {
+      paymentStatus,
+      paidAt,
+      version: { increment: 1 },
+    },
+  });
+}

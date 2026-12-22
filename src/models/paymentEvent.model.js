@@ -25,7 +25,7 @@ export function createPaymentEvent(data, tx = prisma) {
   return tx.paymentEvent.create({ data });
 }
 
-export function listPaymentEventsByOrder(orderId, tx = prisma) {
+export function listPaymentEventsByOrderId(orderId, tx = prisma) {
   return tx.paymentEvent.findMany({
     where: { orderId },
     orderBy: { processedAt: "asc" },

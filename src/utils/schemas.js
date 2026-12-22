@@ -103,3 +103,25 @@ export const listOrdersQuerySchema = z.object({
 export const orderIdParamSchema = z.object({
   id: z.uuid("Order id must be a valid UUID"),
 });
+
+// Payment schemas
+export const paymentWebhookSchema = z.object({
+  eventId: z.string().trim().min(1, "eventId is required").max(128),
+  orderId: z.uuid("orderId must be a valid UUID"),
+  eventType: z.enum(["PAYMENT_SUCCEEDED", "PAYMENT_FAILED"]),
+  amount: z.union([
+    z.number().finite().positive("amount must be greater than 0"),
+    z
+      .string()
+      .trim()
+      .regex(/^\d+(\.\d{1,2})?$/, "amount must be a valid positive decimal")
+      .transform((value) => Number(value))
+      .refine((value) => Number.isFinite(value) && value > 0, {
+        message: "amount must be greater than 0",
+      }),
+  ]),
+});
+
+export const paymentOrderIdParamSchema = z.object({
+  orderId: z.uuid("orderId must be a valid UUID"),
+});
