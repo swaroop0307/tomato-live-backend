@@ -79,25 +79,22 @@ const TRANSITION_CONFIG = {
 };
 
 function normalizeIdempotencyKey(rawKey) {
-  if (rawKey === undefined) {
-    return undefined;
-  }
-  const trimmed = rawKey.trim();
-  if (!trimmed) {
+  const idempotencyKey = typeof rawKey === "string" ? rawKey.trim() : "";
+  if (!idempotencyKey) {
     throw new ApiError(
       400,
-      "VALIDATION_ERROR",
-      "Idempotency-Key header cannot be blank"
+      "MISSING_IDEMPOTENCY_KEY",
+      "Idempotency-Key header is required"
     );
   }
-  if (trimmed.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+  if (idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
     throw new ApiError(
       400,
       "VALIDATION_ERROR",
       `Idempotency-Key must be at most ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`
     );
   }
-  return trimmed;
+  return idempotencyKey;
 }
 
 function assertOrderOwnership(user, order) {
@@ -301,21 +298,19 @@ export const createOrder = asyncHandler(async (req, res) => {
     throw new ApiError(401, "UNAUTHORIZED", "Authentication required");
   }
 
+  const idempotencyKey = normalizeIdempotencyKey(req.get("Idempotency-Key"));
   const input = validateBody(createOrderSchema, req.body);
-  const idempotencyKey = normalizeIdempotencyKey(req.header("Idempotency-Key"));
   const requestHash = computeRequestHash(input);
 
-  if (idempotencyKey) {
-    const existing = await replayOrConflict(
-      idempotencyKey,
-      req.user.id,
-      requestHash
-    );
-    if (existing) {
-      res.setHeader("Idempotency-Replayed", "true");
-      res.status(existing.statusCode).json(existing.body);
-      return;
-    }
+  const existing = await replayOrConflict(
+    idempotencyKey,
+    req.user.id,
+    requestHash
+  );
+  if (existing) {
+    res.setHeader("Idempotency-Replayed", "true");
+    res.status(existing.statusCode).json(existing.body);
+    return;
   }
 
   const restaurant = await findRestaurantById(input.restaurantId);
@@ -362,20 +357,18 @@ export const createOrder = asyncHandler(async (req, res) => {
 
       const responseBody = formatOrderResponse(serializeOrder(createdOrder));
 
-      if (idempotencyKey) {
-        await createIdempotencyKey(
-          {
-            key: idempotencyKey,
-            userId: req.user.id,
-            requestHash,
-            orderId: createdOrder.id,
-            responseStatus: 201,
-            responseBody,
-            expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
-          },
-          tx
-        );
-      }
+      await createIdempotencyKey(
+        {
+          key: idempotencyKey,
+          userId: req.user.id,
+          requestHash,
+          orderId: createdOrder.id,
+          responseStatus: 201,
+          responseBody,
+          expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
+        },
+        tx
+      );
 
       return { statusCode: 201, body: responseBody };
     });
@@ -383,7 +376,6 @@ export const createOrder = asyncHandler(async (req, res) => {
     res.status(result.statusCode).json(result.body);
   } catch (err) {
     if (
-      idempotencyKey &&
       err instanceof Prisma.PrismaClientKnownRequestError &&
       err.code === "P2002"
     ) {
