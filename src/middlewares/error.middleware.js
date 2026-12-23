@@ -24,6 +24,21 @@ export function errorHandler(err, _req, res, _next) {
     return;
   }
 
+  if (
+    err?.type === "entity.parse.failed" ||
+    (err instanceof SyntaxError &&
+      (err.status === 400 || err.statusCode === 400) &&
+      "body" in err)
+  ) {
+    res.status(400).json({
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Malformed JSON in request body",
+      },
+    });
+    return;
+  }
+
   console.error("[error]", err);
 
   res.status(500).json({
