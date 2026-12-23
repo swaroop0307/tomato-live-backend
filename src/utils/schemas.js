@@ -142,3 +142,18 @@ export const paymentWebhookSchema = z.object({
 export const paymentOrderIdParamSchema = z.object({
   orderId: z.uuid("orderId must be a valid UUID"),
 });
+
+// Rider schemas
+export const riderIdParamSchema = z.object({
+  id: z.uuid("Rider id must be a valid UUID"),
+});
+
+export const riderOfferParamsSchema = z.object({
+  id: z.uuid("Rider id must be a valid UUID"),
+  offerId: z.uuid("Offer id must be a valid UUID"),
+});
+
+export const riderLocationSchema = z.object({
+  lat: z.number().finite().min(-90).max(90),
+  lng: z.number().finite().min(-180).max(180),
+});

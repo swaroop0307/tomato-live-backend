@@ -21,6 +21,7 @@ import {
 } from "../models/orderEvent.model.js";
 import { findRestaurantById } from "../models/restaurant.model.js";
 import { decrementRiderActiveOrders } from "../models/rider.model.js";
+import { enqueueOrderDispatch } from "../queues/dispatch.queue.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import {
@@ -179,7 +180,7 @@ async function replayOrConflict(key, userId, requestHash) {
 async function transitionOrder(user, orderId, action, options = {}) {
   const config = TRANSITION_CONFIG[action];
 
-  return prisma.$transaction(async (tx) => {
+  const response = await prisma.$transaction(async (tx) => {
     const order = await findOrderById(orderId, tx);
 
     if (!order) {
@@ -280,6 +281,19 @@ async function transitionOrder(user, orderId, action, options = {}) {
 
     return formatOrderResponse(serializeOrder(refreshed));
   });
+
+  if (action === "ready") {
+    try {
+      await enqueueOrderDispatch(response.id, 0, 0);
+    } catch (err) {
+      console.error(
+        `[orders] failed to enqueue dispatch for order ${response.id}:`,
+        err.message
+      );
+    }
+  }
+
+  return response;
 }
 
 export const createOrder = asyncHandler(async (req, res) => {

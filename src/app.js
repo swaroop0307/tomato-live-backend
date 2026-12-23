@@ -12,6 +12,7 @@ import { authRouter } from "./routes/auth.routes.js";
 import { evalRouter } from "./routes/eval.routes.js";
 import { ordersRouter } from "./routes/orders.routes.js";
 import { paymentsRouter } from "./routes/payments.routes.js";
+import { ridersRouter } from "./routes/riders.routes.js";
 
 export const app = express();
 
@@ -55,6 +56,7 @@ app.get("/health", async (_req, res) => {
 app.use("/api/auth", authRouter);
 app.use("/api/orders", ordersRouter);
 app.use("/api/payments", paymentsRouter);
+app.use("/api/riders", ridersRouter);
 
 if (env.ENABLE_EVAL_HOOKS) {
   app.use("/api/eval", evalRouter);

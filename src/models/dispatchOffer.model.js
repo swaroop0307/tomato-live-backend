@@ -22,10 +22,124 @@ export function createDispatchOffer(data, tx = prisma) {
   return tx.dispatchOffer.create({ data });
 }
 
+export function findDispatchOfferById(id, tx = prisma) {
+  return tx.dispatchOffer.findUnique({
+    where: { id },
+  });
+}
+
+export function findActiveOfferByOrderId(
+  orderId,
+  now = new Date(),
+  tx = prisma
+) {
+  return tx.dispatchOffer.findFirst({
+    where: {
+      orderId,
+      status: "PENDING",
+      expiresAt: { gt: now },
+    },
+  });
+}
+
+export function listActiveOffersForRider(
+  riderId,
+  now = new Date(),
+  tx = prisma
+) {
+  return tx.dispatchOffer.findMany({
+    where: {
+      riderId,
+      status: "PENDING",
+      expiresAt: { gt: now },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
+export function listOfferedRiderIdsForOrder(orderId, tx = prisma) {
+  return tx.dispatchOffer.findMany({
+    where: { orderId },
+    select: { riderId: true },
+  });
+}
+
+export function countOffersForOrder(orderId, tx = prisma) {
+  return tx.dispatchOffer.count({
+    where: { orderId },
+  });
+}
+
 export function listDispatchOffersByOrder(orderId, tx = prisma) {
   return tx.dispatchOffer.findMany({
     where: { orderId },
     orderBy: { createdAt: "asc" },
+  });
+}
+
+export function atomicAcceptOffer(
+  { id, riderId, now = new Date() },
+  tx = prisma
+) {
+  return tx.dispatchOffer.updateMany({
+    where: {
+      id,
+      riderId,
+      status: "PENDING",
+      expiresAt: { gt: now },
+    },
+    data: {
+      status: "ACCEPTED",
+      respondedAt: now,
+    },
+  });
+}
+
+export function atomicRejectOffer(
+  { id, riderId, now = new Date() },
+  tx = prisma
+) {
+  return tx.dispatchOffer.updateMany({
+    where: {
+      id,
+      riderId,
+      status: "PENDING",
+      expiresAt: { gt: now },
+    },
+    data: {
+      status: "REJECTED",
+      respondedAt: now,
+    },
+  });
+}
+
+export function atomicExpireOffer({ id, now = new Date() }, tx = prisma) {
+  return tx.dispatchOffer.updateMany({
+    where: {
+      id,
+      status: "PENDING",
+    },
+    data: {
+      status: "EXPIRED",
+      respondedAt: now,
+    },
+  });
+}
+
+export function expireOtherActiveOffersForOrder(
+  { orderId, excludeOfferId, now = new Date() },
+  tx = prisma
+) {
+  return tx.dispatchOffer.updateMany({
+    where: {
+      orderId,
+      id: { not: excludeOfferId },
+      status: "PENDING",
+    },
+    data: {
+      status: "EXPIRED",
+      respondedAt: now,
+    },
   });
 }
 

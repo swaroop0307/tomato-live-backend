@@ -3,6 +3,13 @@ import { app } from "./app.js";
 import { env, PORT } from "./constants.js";
 import { prisma } from "./db/index.js";
 import { redis } from "./db/redis.js";
+import { closeDispatchQueue } from "./queues/dispatch.queue.js";
+import {
+  closeDispatchWorker,
+  startDispatchWorker,
+} from "./workers/dispatch.worker.js";
+
+startDispatchWorker();
 
 const server = app.listen(PORT, () => {
   console.log(
@@ -36,7 +43,12 @@ async function shutdown(signal) {
       });
     });
 
-    await Promise.allSettled([prisma.$disconnect(), redis.quit()]);
+    await Promise.allSettled([
+      closeDispatchWorker(),
+      closeDispatchQueue(),
+      prisma.$disconnect(),
+      redis.quit(),
+    ]);
     clearTimeout(forceExitTimer);
     console.log("[server] shutdown complete");
     process.exit(0);

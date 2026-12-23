@@ -42,6 +42,30 @@ export function findRiderById(id, tx = prisma) {
   });
 }
 
+export function findRidersByIds(ids, tx = prisma) {
+  if (ids.length === 0) {
+    return Promise.resolve([]);
+  }
+  return tx.rider.findMany({
+    where: { id: { in: ids } },
+    select: RIDER_SELECT,
+  });
+}
+
+/**
+ * Atomically increments active_orders_count only if rider is below capacity.
+ * Returns 1 when a slot was reserved, 0 otherwise.
+ */
+export async function atomicIncrementRiderActiveOrders(riderId, tx = prisma) {
+  const affected = await tx.$executeRaw`
+    UPDATE riders
+    SET active_orders_count = active_orders_count + 1
+    WHERE id = ${riderId}::uuid
+      AND active_orders_count < capacity
+  `;
+  return Number(affected);
+}
+
 export function createRider(data, tx = prisma) {
   return tx.rider.create({
     data,

@@ -15,6 +15,11 @@ const envSchema = z.object({
     .optional()
     .default("false")
     .transform((value) => value === "true" || value === "1"),
+  DISPATCH_RADIUS_KM: z.coerce.number().positive().default(5),
+  DISPATCH_OFFER_TTL_SECONDS: z.coerce.number().int().positive().default(30),
+  RIDER_OFFLINE_SECONDS: z.coerce.number().int().positive().default(60),
+  DISPATCH_MAX_NO_RIDER_RETRIES: z.coerce.number().int().min(0).default(6),
+  DISPATCH_NO_RIDER_RETRY_MS: z.coerce.number().int().positive().default(5000),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -29,6 +34,19 @@ if (!parsed.success) {
 export const env = parsed.data;
 export const PORT = env.PORT;
 export const JWT_EXPIRY = "7d";
+
+export const DISPATCH_RADIUS_KM = env.DISPATCH_RADIUS_KM;
+export const DISPATCH_OFFER_TTL_SECONDS = env.DISPATCH_OFFER_TTL_SECONDS;
+export const RIDER_OFFLINE_SECONDS = env.RIDER_OFFLINE_SECONDS;
+export const DISPATCH_MAX_NO_RIDER_RETRIES = env.DISPATCH_MAX_NO_RIDER_RETRIES;
+export const DISPATCH_NO_RIDER_RETRY_MS = env.DISPATCH_NO_RIDER_RETRY_MS;
+
+export const REDIS_KEYS = {
+  RIDERS_GEO: "riders:geo",
+  RIDERS_LAST_SEEN: "riders:last_seen",
+  RIDER_ONLINE_PREFIX: "rider:online:",
+  RIDER_LOC_PREFIX: "rider:loc:",
+};
 
 export const ALLOWED_ROLES = ["CUSTOMER", "RESTAURANT", "RIDER", "ADMIN"];
 
