@@ -6,12 +6,14 @@ import {
   DISPATCH_NO_RIDER_RETRY_MS,
   DISPATCH_OFFER_TTL_SECONDS,
   DISPATCH_RADIUS_KM,
+  DISPATCH_SWEEP_STALE_MS,
   env,
 } from "../constants.js";
 import { prisma } from "../db/index.js";
 import {
   atomicExpireOffer,
   countOffersForOrder,
+  countPendingOffersByRiderIds,
   createDispatchOffer,
   findActiveOfferByOrderId,
   listOfferedRiderIdsForOrder,
@@ -20,8 +22,10 @@ import { createOrderEvent } from "../models/orderEvent.model.js";
 import { findRidersByIds } from "../models/rider.model.js";
 import {
   DISPATCH_QUEUE_NAME,
+  DISPATCH_SWEEP_JOB,
   enqueueOfferTimeout,
   enqueueOrderDispatch,
+  scheduleDispatchSweeper,
 } from "../queues/dispatch.queue.js";
 import { findNearestOnlineRiderIds } from "../services/location.service.js";
 
@@ -67,56 +71,64 @@ async function handleDispatchOrder(job) {
   );
   const ridersById = new Map(riderRecords.map((rider) => [rider.id, rider]));
 
-  let selected = null;
-  for (const candidate of nearbyCandidates) {
+  // Count live PENDING offers too, so one nearby rider is not handed more
+  // offers than they can ever accept (accept would fail at capacity and the
+  // order would sit blocked until the offer expires).
+  const pendingByRider = await countPendingOffersByRiderIds(
+    nearbyCandidates.map((candidate) => candidate.riderId),
+    now
+  );
+
+  // Cheap pre-filter (no locks): riders that look free right now. The real,
+  // race-free capacity check happens under a row lock in tryCreateOffer().
+  const viable = nearbyCandidates.filter((candidate) => {
     const rider = ridersById.get(candidate.riderId);
-    if (rider && rider.activeOrdersCount < rider.capacity) {
-      selected = { rider, distanceKm: candidate.distanceKm };
-      break;
-    }
-  }
-
-  if (!selected) {
-    if (attempt < DISPATCH_MAX_NO_RIDER_RETRIES) {
-      await enqueueOrderDispatch(
-        orderId,
-        attempt + 1,
-        DISPATCH_NO_RIDER_RETRY_MS
-      );
-      return;
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await tx.order.updateMany({
-        where: {
-          id: orderId,
-          status: "READY",
-          riderId: null,
-        },
-        data: {
-          dispatchStatus: "EXHAUSTED",
-        },
-      });
-      await createOrderEvent(
-        {
-          orderId,
-          eventType: "DISPATCH_EXHAUSTED",
-          fromStatus: "READY",
-          toStatus: "READY",
-          actorId: "dispatch_worker",
-          metadata: { attempts: attempt + 1 },
-        },
-        tx
-      );
-    });
-    return;
-  }
+    const pending = pendingByRider.get(candidate.riderId) ?? 0;
+    return rider && rider.activeOrdersCount + pending < rider.capacity;
+  });
 
   const offerTtlMs = DISPATCH_OFFER_TTL_SECONDS * 1000;
   let createdOffer = null;
 
+  for (const candidate of viable) {
+    const outcome = await tryCreateOffer({
+      orderId,
+      riderId: candidate.riderId,
+      distanceKm: candidate.distanceKm,
+      offerTtlMs,
+    });
+    if (outcome.status === "CREATED") {
+      createdOffer = outcome.offer;
+      break;
+    }
+    if (outcome.status === "STOP") {
+      return;
+    }
+    // FULL: another job just filled this rider, try the next nearest.
+  }
+
+  if (!createdOffer) {
+    await handleNoRider(orderId, attempt);
+    return;
+  }
+
+  await enqueueOfferTimeout({
+    offerId: createdOffer.id,
+    orderId,
+    riderId: createdOffer.riderId,
+    delayMs: offerTtlMs,
+  });
+}
+
+/**
+ * One short transaction per candidate rider. It locks ONLY that rider's row
+ * (FOR UPDATE), so parallel jobs offering to the same rider run one at a time
+ * and the second one sees the first one's committed PENDING offer. Holding one
+ * rider lock per transaction means two jobs can never deadlock on each other.
+ */
+async function tryCreateOffer({ orderId, riderId, distanceKm, offerTtlMs }) {
   try {
-    createdOffer = await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
       const txNow = new Date();
       const freshOrder = await tx.order.findUnique({
         where: { id: orderId },
@@ -128,12 +140,34 @@ async function handleDispatchOrder(job) {
         freshOrder.status !== "READY" ||
         freshOrder.riderId !== null
       ) {
-        return null;
+        return { status: "STOP" };
       }
 
       const activeOffer = await findActiveOfferByOrderId(orderId, txNow, tx);
       if (activeOffer) {
-        return null;
+        return { status: "STOP" };
+      }
+
+      const locked = await tx.$queryRaw`
+        SELECT capacity, active_orders_count
+        FROM riders
+        WHERE id = ${riderId}::uuid
+        FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        return { status: "FULL" };
+      }
+      const pendingMap = await countPendingOffersByRiderIds(
+        [riderId],
+        txNow,
+        tx
+      );
+      const pending = pendingMap.get(riderId) ?? 0;
+      if (
+        Number(locked[0].active_orders_count) + pending >=
+        Number(locked[0].capacity)
+      ) {
+        return { status: "FULL" };
       }
 
       const attemptNumber = (await countOffersForOrder(orderId, tx)) + 1;
@@ -143,7 +177,7 @@ async function handleDispatchOrder(job) {
       const offer = await createDispatchOffer(
         {
           orderId,
-          riderId: selected.rider.id,
+          riderId,
           status: "PENDING",
           attemptNumber,
           expiresAt,
@@ -165,35 +199,61 @@ async function handleDispatchOrder(job) {
           actorId: "dispatch_worker",
           metadata: {
             offerId: offer.id,
-            riderId: selected.rider.id,
+            riderId,
             attemptNumber,
-            distanceKm: selected.distanceKm,
+            distanceKm,
             expiresAt: expiresAt.toISOString(),
           },
         },
         tx
       );
 
-      return offer;
+      return { status: "CREATED", offer };
     });
   } catch (err) {
     if (
       err instanceof Prisma.PrismaClientKnownRequestError &&
       err.code === "P2002"
     ) {
-      return;
+      return { status: "STOP" };
     }
     throw err;
   }
+}
 
-  if (createdOffer) {
-    await enqueueOfferTimeout({
-      offerId: createdOffer.id,
+async function handleNoRider(orderId, attempt) {
+  if (attempt < DISPATCH_MAX_NO_RIDER_RETRIES) {
+    await enqueueOrderDispatch(
       orderId,
-      riderId: createdOffer.riderId,
-      delayMs: offerTtlMs,
-    });
+      attempt + 1,
+      DISPATCH_NO_RIDER_RETRY_MS
+    );
+    return;
   }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.order.updateMany({
+      where: {
+        id: orderId,
+        status: "READY",
+        riderId: null,
+      },
+      data: {
+        dispatchStatus: "EXHAUSTED",
+      },
+    });
+    await createOrderEvent(
+      {
+        orderId,
+        eventType: "DISPATCH_EXHAUSTED",
+        fromStatus: "READY",
+        toStatus: "READY",
+        actorId: "dispatch_worker",
+        metadata: { attempts: attempt + 1 },
+      },
+      tx
+    );
+  });
 }
 
 async function handleOfferTimeout(job) {
@@ -223,6 +283,47 @@ async function handleOfferTimeout(job) {
   }
 }
 
+/**
+ * Safety net: re-queues READY, unassigned orders that would otherwise be stuck
+ * (dispatch EXHAUSTED, or the enqueue after READY was lost).
+ */
+async function handleDispatchSweep() {
+  const now = new Date();
+  const staleBefore = new Date(now.getTime() - DISPATCH_SWEEP_STALE_MS);
+
+  const candidates = await prisma.order.findMany({
+    where: {
+      status: "READY",
+      riderId: null,
+      OR: [
+        { dispatchStatus: "EXHAUSTED" },
+        { dispatchStatus: "UNASSIGNED", readyAt: { lt: staleBefore } },
+      ],
+    },
+    select: { id: true, dispatchStatus: true },
+    take: 200,
+  });
+
+  for (const order of candidates) {
+    if (order.dispatchStatus === "EXHAUSTED") {
+      // Claim it atomically so overlapping sweeps enqueue it only once.
+      const claimed = await prisma.order.updateMany({
+        where: {
+          id: order.id,
+          status: "READY",
+          riderId: null,
+          dispatchStatus: "EXHAUSTED",
+        },
+        data: { dispatchStatus: "UNASSIGNED" },
+      });
+      if (claimed.count === 0) {
+        continue;
+      }
+    }
+    await enqueueOrderDispatch(order.id, 0, 0);
+  }
+}
+
 export function startDispatchWorker() {
   if (dispatchWorker) {
     return dispatchWorker;
@@ -246,6 +347,10 @@ export function startDispatchWorker() {
       }
       if (job.name === "offer-timeout") {
         await handleOfferTimeout(job);
+        return;
+      }
+      if (job.name === DISPATCH_SWEEP_JOB) {
+        await handleDispatchSweep();
       }
     },
     {
@@ -253,6 +358,10 @@ export function startDispatchWorker() {
       concurrency: 10,
     }
   );
+
+  scheduleDispatchSweeper().catch((err) => {
+    console.error("[dispatch-worker] failed to schedule sweeper:", err.message);
+  });
 
   dispatchWorker.on("failed", (job, err) => {
     console.error(

@@ -57,6 +57,30 @@ export function listActiveOffersForRider(
   });
 }
 
+/**
+ * Returns Map<riderId, number> of live (PENDING and not yet expired) offers.
+ * Used so dispatch does not hand one rider more offers than they can accept.
+ */
+export async function countPendingOffersByRiderIds(
+  riderIds,
+  now = new Date(),
+  tx = prisma
+) {
+  if (riderIds.length === 0) {
+    return new Map();
+  }
+  const rows = await tx.dispatchOffer.groupBy({
+    by: ["riderId"],
+    where: {
+      riderId: { in: riderIds },
+      status: "PENDING",
+      expiresAt: { gt: now },
+    },
+    _count: { _all: true },
+  });
+  return new Map(rows.map((row) => [row.riderId, row._count._all]));
+}
+
 export function listOfferedRiderIdsForOrder(orderId, tx = prisma) {
   return tx.dispatchOffer.findMany({
     where: { orderId },

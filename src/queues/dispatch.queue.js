@@ -1,6 +1,6 @@
 import { Queue } from "bullmq";
 import Redis from "ioredis";
-import { env } from "../constants.js";
+import { DISPATCH_SWEEP_INTERVAL_MS, env } from "../constants.js";
 
 export const DISPATCH_QUEUE_NAME = "tomato-dispatch";
 
@@ -44,6 +44,24 @@ export function enqueueOfferTimeout({ offerId, orderId, riderId, delayMs }) {
     {
       jobId: `offer-timeout-${offerId}`,
       delay: delayMs,
+    }
+  );
+}
+
+export const DISPATCH_SWEEP_JOB = "dispatch-sweep";
+
+/**
+ * Registers ONE repeatable sweeper job (idempotent: same scheduler id on every
+ * boot, so multiple instances never create duplicates).
+ */
+export function scheduleDispatchSweeper() {
+  return dispatchQueue.upsertJobScheduler(
+    "dispatch-sweeper",
+    { every: DISPATCH_SWEEP_INTERVAL_MS },
+    {
+      name: DISPATCH_SWEEP_JOB,
+      data: {},
+      opts: { removeOnComplete: 10, removeOnFail: 50 },
     }
   );
 }
