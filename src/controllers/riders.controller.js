@@ -10,6 +10,10 @@ import { createOrderEvent } from "../models/orderEvent.model.js";
 import { atomicIncrementRiderActiveOrders } from "../models/rider.model.js";
 import { enqueueOrderDispatch } from "../queues/dispatch.queue.js";
 import { recordRiderLocation } from "../services/location.service.js";
+import {
+  publishOrderUpdate,
+  publishRiderLocation,
+} from "../services/tracking.service.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { serializeOrder } from "../utils/orderHelpers.js";
@@ -43,6 +47,8 @@ export const updateRiderLocation = asyncHandler(async (req, res) => {
 
   const { lat, lng } = validateBody(riderLocationSchema, req.body);
   const result = await recordRiderLocation({ riderId: id, lat, lng });
+
+  void publishRiderLocation(id, { lat, lng });
 
   res.status(200).json(result);
 });
@@ -171,6 +177,8 @@ export const acceptOffer = asyncHandler(async (req, res) => {
       rider_id: id,
     };
   });
+
+  void publishOrderUpdate(result.order_id);
 
   res.status(200).json(result);
 });

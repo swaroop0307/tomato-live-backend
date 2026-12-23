@@ -22,6 +22,7 @@ import {
 import { findRestaurantById } from "../models/restaurant.model.js";
 import { decrementRiderActiveOrders } from "../models/rider.model.js";
 import { enqueueOrderDispatch } from "../queues/dispatch.queue.js";
+import { publishOrderUpdate } from "../services/tracking.service.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import {
@@ -289,6 +290,8 @@ async function transitionOrder(user, orderId, action, options = {}) {
       );
     }
   }
+
+  void publishOrderUpdate(response.id);
 
   return response;
 }

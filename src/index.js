@@ -8,6 +8,7 @@ import {
   closeDispatchWorker,
   startDispatchWorker,
 } from "./workers/dispatch.worker.js";
+import { closeTrackingService } from "./services/tracking.service.js";
 
 startDispatchWorker();
 
@@ -44,6 +45,7 @@ async function shutdown(signal) {
     });
 
     await Promise.allSettled([
+      closeTrackingService(),
       closeDispatchWorker(),
       closeDispatchQueue(),
       prisma.$disconnect(),

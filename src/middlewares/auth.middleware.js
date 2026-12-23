@@ -17,6 +17,13 @@ function isAuthUserPayload(payload) {
   );
 }
 
+export function allowQueryToken(req, _res, next) {
+  if (!req.headers.authorization && typeof req.query.token === "string") {
+    req.headers.authorization = `Bearer ${req.query.token}`;
+  }
+  next();
+}
+
 export function requireAuth(req, _res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {

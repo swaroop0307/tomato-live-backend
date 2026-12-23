@@ -11,9 +11,16 @@ import {
   readyOrder,
   updateOrderStatus,
 } from "../controllers/orders.controller.js";
-import { requireAuth, requireRole } from "../middlewares/auth.middleware.js";
+import { trackOrder } from "../controllers/tracking.controller.js";
+import {
+  allowQueryToken,
+  requireAuth,
+  requireRole,
+} from "../middlewares/auth.middleware.js";
 
 const router = Router();
+
+router.get("/:id/track", allowQueryToken, requireAuth, trackOrder);
 
 router.use(requireAuth);
 
