@@ -7,13 +7,11 @@ import { redis } from "../db/redis.js";
 
 /**
  * Records a rider's live GPS location strictly in Redis (zero Postgres writes).
- * Uses GEOADD (lng first!), ZADD for last_seen tracking, HSET for latest coords,
- * and an expiring online presence key.
+ * Uses GEOADD (lng first!), ZADD for last_seen tracking, and HSET for latest coords with TTL.
  */
 export async function recordRiderLocation({ riderId, lat, lng }) {
   const nowMs = Date.now();
   const locKey = `${REDIS_KEYS.RIDER_LOC_PREFIX}${riderId}`;
-  const onlineKey = `${REDIS_KEYS.RIDER_ONLINE_PREFIX}${riderId}`;
 
   const pipeline = redis.pipeline();
   pipeline.geoadd(REDIS_KEYS.RIDERS_GEO, lng, lat, riderId);
@@ -28,7 +26,6 @@ export async function recordRiderLocation({ riderId, lat, lng }) {
     String(nowMs)
   );
   pipeline.expire(locKey, RIDER_OFFLINE_SECONDS * 2);
-  pipeline.set(onlineKey, "1", "EX", RIDER_OFFLINE_SECONDS);
 
   const results = await pipeline.exec();
   if (results) {

@@ -3,6 +3,7 @@ import { prisma } from "../db/index.js";
 import { upsertRestaurant } from "../models/restaurant.model.js";
 import { upsertRider } from "../models/rider.model.js";
 import { upsertUser } from "../models/user.model.js";
+import { recordRiderLocation } from "../services/location.service.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { signToken } from "../utils/jwt.js";
 import { hashPassword } from "../utils/password.js";
@@ -23,8 +24,9 @@ export const upsertActors = asyncHandler(async (req, res) => {
   const passwordHash = await hashPassword(randomUUID());
   const now = new Date();
 
-  const created = await prisma.$transaction(async (tx) => {
+  const { created, riderLocations } = await prisma.$transaction(async (tx) => {
     const riders = [];
+    const locations = [];
     for (let i = 1; i <= riderCount; i += 1) {
       const email = `eval-rider-${runId}-${i}@tomato.test`;
       const name = `Eval Rider ${i}`;
@@ -55,6 +57,13 @@ export const upsertActors = asyncHandler(async (req, res) => {
         },
         tx
       );
+      if (Number.isFinite(rider.lastLat) && Number.isFinite(rider.lastLng)) {
+        locations.push({
+          riderId: rider.id,
+          lat: rider.lastLat,
+          lng: rider.lastLng,
+        });
+      }
       const token = signToken({
         id: user.id,
         email: user.email,
@@ -114,8 +123,15 @@ export const upsertActors = asyncHandler(async (req, res) => {
       customers.push({ id: user.id, token });
     }
 
-    return { riders, restaurants, customers };
+    return {
+      created: { riders, restaurants, customers },
+      riderLocations: locations,
+    };
   });
+
+  if (riderLocations.length > 0) {
+    await Promise.all(riderLocations.map((loc) => recordRiderLocation(loc)));
+  }
 
   res.status(201).json(created);
 });

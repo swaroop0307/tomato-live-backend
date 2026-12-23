@@ -44,7 +44,6 @@ export const DISPATCH_NO_RIDER_RETRY_MS = env.DISPATCH_NO_RIDER_RETRY_MS;
 export const REDIS_KEYS = {
   RIDERS_GEO: "riders:geo",
   RIDERS_LAST_SEEN: "riders:last_seen",
-  RIDER_ONLINE_PREFIX: "rider:online:",
   RIDER_LOC_PREFIX: "rider:loc:",
 };
 
