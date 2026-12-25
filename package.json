@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "format": "prettier --write src",
     "test": "vitest run",
+    "test:races": "node --test tests/integration/dispatch-races.race.mjs",
     "prisma:generate": "prisma generate"
   },
   "keywords": [],
