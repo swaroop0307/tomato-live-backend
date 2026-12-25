@@ -38,25 +38,28 @@ async function handleDispatchOrder(job) {
   const { orderId, attempt = 0 } = job.data;
   const now = new Date();
 
-  const order = await prisma.order.findUnique({
-    where: { id: orderId },
-    include: {
-      restaurant: {
-        select: { id: true, lat: true, lng: true },
+  const [order, existingActiveOffer, previousOffers] = await Promise.all([
+    prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        restaurant: {
+          select: { id: true, lat: true, lng: true },
+        },
       },
-    },
-  });
+    }),
+    findActiveOfferByOrderId(orderId, now),
+    listOfferedRiderIdsForOrder(orderId),
+  ]);
 
-  if (!order || order.status !== "READY" || order.riderId !== null) {
+  if (
+    !order ||
+    order.status !== "READY" ||
+    order.riderId !== null ||
+    existingActiveOffer
+  ) {
     return;
   }
 
-  const existingActiveOffer = await findActiveOfferByOrderId(orderId, now);
-  if (existingActiveOffer) {
-    return;
-  }
-
-  const previousOffers = await listOfferedRiderIdsForOrder(orderId);
   const excludeIds = previousOffers.map((row) => row.riderId);
 
   const nearbyCandidates = await findNearestOnlineRiderIds({
@@ -66,18 +69,15 @@ async function handleDispatchOrder(job) {
     excludeIds,
   });
 
-  const riderRecords = await findRidersByIds(
-    nearbyCandidates.map((candidate) => candidate.riderId)
-  );
-  const ridersById = new Map(riderRecords.map((rider) => [rider.id, rider]));
-
+  const candidateIds = nearbyCandidates.map((candidate) => candidate.riderId);
   // Count live PENDING offers too, so one nearby rider is not handed more
   // offers than they can ever accept (accept would fail at capacity and the
   // order would sit blocked until the offer expires).
-  const pendingByRider = await countPendingOffersByRiderIds(
-    nearbyCandidates.map((candidate) => candidate.riderId),
-    now
-  );
+  const [riderRecords, pendingByRider] = await Promise.all([
+    findRidersByIds(candidateIds),
+    countPendingOffersByRiderIds(candidateIds, now),
+  ]);
+  const ridersById = new Map(riderRecords.map((rider) => [rider.id, rider]));
 
   // Cheap pre-filter (no locks): riders that look free right now. The real,
   // race-free capacity check happens under a row lock in tryCreateOffer().
@@ -126,6 +126,8 @@ async function handleDispatchOrder(job) {
  * and the second one sees the first one's committed PENDING offer. Holding one
  * rider lock per transaction means two jobs can never deadlock on each other.
  */
+const TX_OPTIONS = { maxWait: 10000, timeout: 15000 };
+
 async function tryCreateOffer({ orderId, riderId, distanceKm, offerTtlMs }) {
   try {
     return await prisma.$transaction(async (tx) => {
@@ -209,7 +211,7 @@ async function tryCreateOffer({ orderId, riderId, distanceKm, offerTtlMs }) {
       );
 
       return { status: "CREATED", offer };
-    });
+    }, TX_OPTIONS);
   } catch (err) {
     if (
       err instanceof Prisma.PrismaClientKnownRequestError &&
@@ -253,7 +255,7 @@ async function handleNoRider(orderId, attempt) {
       },
       tx
     );
-  });
+  }, TX_OPTIONS);
 }
 
 async function handleOfferTimeout(job) {
@@ -276,7 +278,7 @@ async function handleOfferTimeout(job) {
       tx
     );
     return true;
-  });
+  }, TX_OPTIONS);
 
   if (expired) {
     await enqueueOrderDispatch(orderId, 0, 0);
@@ -355,7 +357,7 @@ export function startDispatchWorker() {
     },
     {
       connection: workerConnection,
-      concurrency: 10,
+      concurrency: 4,
     }
   );
 

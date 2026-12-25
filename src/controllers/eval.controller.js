@@ -10,6 +10,21 @@ import { hashPassword } from "../utils/password.js";
 import { createActorsSchema } from "../utils/schemas.js";
 import { validateBody } from "../utils/validate.js";
 
+async function runPool(items, concurrency, fn) {
+  let idx = 0;
+  const workers = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      while (idx < items.length) {
+        const current = items[idx];
+        idx += 1;
+        await fn(current);
+      }
+    }
+  );
+  await Promise.all(workers);
+}
+
 export const upsertActors = asyncHandler(async (req, res) => {
   const {
     riders: riderCount,
@@ -20,45 +35,43 @@ export const upsertActors = asyncHandler(async (req, res) => {
   } = validateBody(createActorsSchema, req.body);
 
   const runId = randomUUID();
-  // Hash a single shared random password outside the transaction so seeding stays fast.
   const passwordHash = await hashPassword(randomUUID());
   const now = new Date();
 
-  const { created, riderLocations } = await prisma.$transaction(async (tx) => {
-    const riders = [];
-    const locations = [];
-    for (let i = 1; i <= riderCount; i += 1) {
+  const riders = [];
+  const riderLocations = [];
+  const restaurants = [];
+  const customers = [];
+
+  await runPool(
+    Array.from({ length: riderCount }, (_, i) => i + 1),
+    10,
+    async (i) => {
       const email = `eval-rider-${runId}-${i}@tomato.test`;
       const name = `Eval Rider ${i}`;
-      const user = await upsertUser(
-        {
-          email,
-          create: { email, passwordHash, name, role: "RIDER" },
-          update: { name, role: "RIDER" },
-        },
-        tx
-      );
-      const rider = await upsertRider(
-        {
+      const user = await upsertUser({
+        email,
+        create: { email, passwordHash, name, role: "RIDER" },
+        update: { name, role: "RIDER" },
+      });
+      const rider = await upsertRider({
+        id: user.id,
+        create: {
           id: user.id,
-          create: {
-            id: user.id,
-            capacity: riderCapacity,
-            lastLat: near.lat,
-            lastLng: near.lng,
-            lastSeenAt: now,
-          },
-          update: {
-            capacity: riderCapacity,
-            lastLat: near.lat,
-            lastLng: near.lng,
-            lastSeenAt: now,
-          },
+          capacity: riderCapacity,
+          lastLat: near.lat,
+          lastLng: near.lng,
+          lastSeenAt: now,
         },
-        tx
-      );
+        update: {
+          capacity: riderCapacity,
+          lastLat: near.lat,
+          lastLng: near.lng,
+          lastSeenAt: now,
+        },
+      });
       if (Number.isFinite(rider.lastLat) && Number.isFinite(rider.lastLng)) {
-        locations.push({
+        riderLocations.push({
           riderId: rider.id,
           lat: rider.lastLat,
           lng: rider.lastLng,
@@ -72,27 +85,24 @@ export const upsertActors = asyncHandler(async (req, res) => {
       });
       riders.push({ id: user.id, token, capacity: rider.capacity });
     }
+  );
 
-    const restaurants = [];
-    for (let i = 1; i <= restaurantCount; i += 1) {
+  await runPool(
+    Array.from({ length: restaurantCount }, (_, i) => i + 1),
+    10,
+    async (i) => {
       const email = `eval-restaurant-${runId}-${i}@tomato.test`;
       const name = `Eval Restaurant ${i}`;
-      const user = await upsertUser(
-        {
-          email,
-          create: { email, passwordHash, name, role: "RESTAURANT" },
-          update: { name, role: "RESTAURANT" },
-        },
-        tx
-      );
-      await upsertRestaurant(
-        {
-          id: user.id,
-          create: { id: user.id, name, lat: near.lat, lng: near.lng },
-          update: { name, lat: near.lat, lng: near.lng },
-        },
-        tx
-      );
+      const user = await upsertUser({
+        email,
+        create: { email, passwordHash, name, role: "RESTAURANT" },
+        update: { name, role: "RESTAURANT" },
+      });
+      await upsertRestaurant({
+        id: user.id,
+        create: { id: user.id, name, lat: near.lat, lng: near.lng },
+        update: { name, lat: near.lat, lng: near.lng },
+      });
       const token = signToken({
         id: user.id,
         email: user.email,
@@ -101,19 +111,19 @@ export const upsertActors = asyncHandler(async (req, res) => {
       });
       restaurants.push({ id: user.id, token });
     }
+  );
 
-    const customers = [];
-    for (let i = 1; i <= customerCount; i += 1) {
+  await runPool(
+    Array.from({ length: customerCount }, (_, i) => i + 1),
+    10,
+    async (i) => {
       const email = `eval-customer-${runId}-${i}@tomato.test`;
       const name = `Eval Customer ${i}`;
-      const user = await upsertUser(
-        {
-          email,
-          create: { email, passwordHash, name, role: "CUSTOMER" },
-          update: { name, role: "CUSTOMER" },
-        },
-        tx
-      );
+      const user = await upsertUser({
+        email,
+        create: { email, passwordHash, name, role: "CUSTOMER" },
+        update: { name, role: "CUSTOMER" },
+      });
       const token = signToken({
         id: user.id,
         email: user.email,
@@ -122,16 +132,11 @@ export const upsertActors = asyncHandler(async (req, res) => {
       });
       customers.push({ id: user.id, token });
     }
-
-    return {
-      created: { riders, restaurants, customers },
-      riderLocations: locations,
-    };
-  });
+  );
 
   if (riderLocations.length > 0) {
     await Promise.all(riderLocations.map((loc) => recordRiderLocation(loc)));
   }
 
-  res.status(201).json(created);
+  res.status(201).json({ riders, restaurants, customers });
 });
