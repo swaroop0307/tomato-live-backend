@@ -157,3 +157,10 @@ export const riderLocationSchema = z.object({
   lat: z.number().finite().min(-90).max(90),
   lng: z.number().finite().min(-180).max(180),
 });
+
+// Support schemas
+export const supportAskSchema = z.object({
+  question: z.string().trim().min(1, "question is required").max(1000),
+  order_id: z.uuid("order_id must be a valid UUID").optional(),
+  orderId: z.uuid("orderId must be a valid UUID").optional(),
+});

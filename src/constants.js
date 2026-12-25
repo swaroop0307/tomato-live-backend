@@ -22,6 +22,8 @@ const envSchema = z.object({
   DISPATCH_NO_RIDER_RETRY_MS: z.coerce.number().int().positive().default(5000),
   DISPATCH_SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(10000),
   DISPATCH_SWEEP_STALE_MS: z.coerce.number().int().positive().default(60000),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().min(1).default("gemini-2.5-flash"),
 });
 
 const parsed = envSchema.safeParse(process.env);

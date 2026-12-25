@@ -889,5 +889,72 @@ export const openapiSpec = {
         },
       },
     },
+    "/api/support/ask": {
+      post: {
+        tags: ["Support"],
+        summary: "Ask AI order support",
+        description:
+          "Grounded AI support with strict server-side RBAC and order-bound zero-arg tools. Falls back deterministically if GEMINI_API_KEY is unset or grounding fails.",
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["question"],
+                properties: {
+                  question: { type: "string", minLength: 1, maxLength: 1000 },
+                  order_id: { type: "string", format: "uuid" },
+                  orderId: { type: "string", format: "uuid" },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: "Grounded support response",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    answer: { type: "string" },
+                    order_id: { type: "string", format: "uuid" },
+                    status: { $ref: "#/components/schemas/OrderStatus" },
+                    eta_minutes: { type: "integer", nullable: true },
+                    delay_classification: {
+                      type: "object",
+                      properties: {
+                        is_delayed: { type: "boolean" },
+                        delay_reason: { type: "string" },
+                        severity: {
+                          type: "string",
+                          enum: ["NONE", "LOW", "MEDIUM", "HIGH"],
+                        },
+                        evidence: { type: "string" },
+                      },
+                    },
+                    tool_calls: {
+                      type: "array",
+                      items: { type: "string" },
+                    },
+                    mode: {
+                      type: "string",
+                      enum: ["llm_tool_call", "grounded_fallback"],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          400: { $ref: "#/components/responses/BadRequest" },
+          401: { $ref: "#/components/responses/Unauthorized" },
+          403: { $ref: "#/components/responses/Forbidden" },
+          404: { $ref: "#/components/responses/NotFound" },
+        },
+      },
+    },
   },
 };
