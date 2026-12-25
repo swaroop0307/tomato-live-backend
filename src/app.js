@@ -1,9 +1,11 @@
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import swaggerUi from "swagger-ui-express";
 import { env } from "./constants.js";
 import { prisma } from "./db/index.js";
 import { redis } from "./db/redis.js";
+import { openapiSpec } from "./docs/openapi.js";
 import {
   errorHandler,
   notFoundHandler,
@@ -61,6 +63,13 @@ app.use("/api/riders", ridersRouter);
 if (env.ENABLE_EVAL_HOOKS) {
   app.use("/api/eval", evalRouter);
 }
+
+app.get("/docs/openapi.json", (_req, res) => res.json(openapiSpec));
+app.use(
+  "/docs",
+  swaggerUi.serve,
+  swaggerUi.setup(openapiSpec, { customSiteTitle: "Tomato Live API" })
+);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
