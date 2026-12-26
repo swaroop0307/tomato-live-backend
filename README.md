@@ -4,10 +4,10 @@ Backend for food delivery dispatch and the order lifecycle: when food is ready, 
 
 | Link | URL |
 |---|---|
-| Live API | `https://<YOUR-DEPLOYED-URL>` |
-| Health | `https://<YOUR-DEPLOYED-URL>/health` |
-| Swagger UI | `https://<YOUR-DEPLOYED-URL>/docs` (JSON at `/docs/openapi.json`) |
-| Surge snapshot | `https://<YOUR-DEPLOYED-URL>/api/dispatch/surge` |
+| Live API | `https://tomato-live-backend-p3d6.onrender.com` |
+| Health | `https://tomato-live-backend-p3d6.onrender.com/health` |
+| Swagger UI | `https://tomato-live-backend-p3d6.onrender.com/docs` (JSON at `/docs/openapi.json`) |
+| Surge snapshot | `https://tomato-live-backend-p3d6.onrender.com/api/dispatch/surge` |
 | Repository | https://github.com/swaroop0307/tomato-live-backend |
 
 ---
@@ -50,7 +50,7 @@ Client <──SSE──── Express <── Redis Pub/Sub
 | M1 | Auth and roles | JWT (7 days); `CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`; Zod validation; errors as `{ error: { code, message } }`. `ADMIN` cannot self-register |
 | M2 | State machine and idempotency | `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`. Illegal moves return `409`. Optional `version` for optimistic locking. `Idempotency-Key` required on order creation |
 | M3 | Rider locations | Redis `GEOADD` + last-seen sorted set. Riders silent for 60 s are excluded and lazily removed |
-| M4 | Dispatch | Nearest online rider in radius, 30 s offer, moves on after reject or timeout. Row locks and conditional updates (section 3) |
+| M4 | Dispatch | Nearest online rider in radius, 30 s offer, moves on after reject or timeout; a rider can be re-offered after a 60 s cooldown if no never-offered rider is viable. Row locks and conditional updates (section 3) |
 | M5 | Live tracking | `GET /api/orders/:id/track` (SSE): snapshot, status and location updates, ETA, 15 s heartbeat |
 | M6 | Payments | HMAC-SHA256 webhook, 300 s timestamp window, deduplicated by event id, amount must match. Restaurant cannot accept an unpaid order |
 | M7 | AI support | `POST /api/support/ask`: read-only tools bound to one order, delay classifier for ops, template fallback without an LLM |
@@ -167,14 +167,16 @@ Fixed window in one atomic Lua script (`INCR`, `PEXPIRE`, `PTTL`). Returns `429 
 | `auth` | 30 | IP |
 | `orders-create` | 40 | User |
 | `support-ask` | 20 | User |
-| `rider-location` | 60 | Rider |
-| `rider-offers` | 180 | Rider |
+| `rider-location` | 60 | Authenticated user |
+| `rider-offers` | 180 | Authenticated user |
+
+`trust proxy` is set to 1, so the `auth` limit uses the client IP behind one proxy hop.
 
 ---
 
 ## 4. Benchmarks and test evidence
 
-Recorded from development runs against Neon Singapore, from a machine in Hyderabad.
+Recorded from development runs against Neon Singapore, from a machine in Hyderabad, before the proxy, rider-limit and re-offer changes.
 
 ### G1: `npm run test:races` (5/5 pass, 152.73 s, after adding bonus features)
 
@@ -207,6 +209,8 @@ Dispatch latency in the full run (`READY → accepted`) was p50/p95/max 99.8 / 2
 | `LIVE_BATCHING` | Pass (`batched=true`, `detourKm=0.33`, `surge=HIGH`) |
 | `LIVE_SURGE_ENDPOINT` | Pass (`HIGH`, 1.5x, 8 km, ratio 1) |
 | `LIVE_RATE_LIMIT` | Pass (20 accepted, 4 limited, `Retry-After: 60`) |
+
+The script has since gained two checks, not included in the run above: `LIVE_RIDER_LIMIT_ISOLATION` (one rider cannot use up another's limit) and `LIVE_REOFFER_AFTER_COOLDOWN`.
 
 ---
 
@@ -276,7 +280,7 @@ node scripts/simulate.mjs --orders=50 --riders=30 --restaurants=8 --customers=20
 ## 6. Quick API and SSE demo
 
 ```bash
-BASE=https://<YOUR-DEPLOYED-URL>
+BASE=https://tomato-live-backend-p3d6.onrender.com
 
 curl $BASE/health
 # {"status":"ok","checks":{"postgres":true,"redis":true}}
