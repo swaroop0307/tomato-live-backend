@@ -176,17 +176,17 @@ Fixed window in one atomic Lua script (`INCR`, `PEXPIRE`, `PTTL`). Returns `429 
 
 ## 4. Benchmarks and test evidence
 
-Recorded from development runs against Neon Singapore, from a machine in Hyderabad, before the proxy, rider-limit and re-offer changes.
+Recorded from development runs against Neon Singapore, from a machine in Hyderabad. The G1 and bonus results include the proxy, rider-limit and re-offer changes; the G2 simulator runs predate them.
 
-### G1: `npm run test:races` (5/5 pass, 152.73 s, after adding bonus features)
+### G1: `npm run test:races` (5/5 pass, 127.23 s)
 
 | Test | Result | Time |
 |---|---|---|
-| Idempotent creation race | Pass | 5.79 s |
-| Parallel accept race | Pass | 18.86 s |
-| Capacity cap | Pass | 40.27 s |
-| Late accept after offer timeout | Pass | 50.56 s |
-| Parallel multi-order dispatch | Pass | 33.88 s |
+| Idempotent creation race | Pass | 6.13 s |
+| Parallel accept race | Pass | 12.62 s |
+| Capacity cap | Pass | 38.95 s |
+| Late accept after offer timeout | Pass | 45.34 s |
+| Parallel multi-order dispatch | Pass | 21.35 s |
 
 ### G2: `scripts/simulate.mjs`
 
@@ -201,16 +201,16 @@ Recorded from development runs against Neon Singapore, from a machine in Hyderab
 
 Dispatch latency in the full run (`READY → accepted`) was p50/p95/max 99.8 / 202.8 / 275.9 s. The likely main cause is the ~450 ms round trip per query between India and Singapore. Running in the same region should reduce it sharply; this has not been measured.
 
-### Bonus: `npm run test:bonus` (4/4 pass, 44 s)
+### Bonus: `npm run test:bonus` (6/6 pass)
 
 | Check | Result |
 |---|---|
 | `UNIT_BATCHING_AND_SURGE` | Pass |
-| `LIVE_BATCHING` | Pass (`batched=true`, `detourKm=0.33`, `surge=HIGH`) |
-| `LIVE_SURGE_ENDPOINT` | Pass (`HIGH`, 1.5x, 8 km, ratio 1) |
+| `LIVE_BATCHING` | Pass (`batched=true`, `detourKm=0.33`, `surge=LOW`) |
+| `LIVE_SURGE_ENDPOINT` | Pass (`LOW`, 1.0x, 5 km, ratio 0.09) |
 | `LIVE_RATE_LIMIT` | Pass (20 accepted, 4 limited, `Retry-After: 60`) |
-
-The script has since gained two checks, not included in the run above: `LIVE_RIDER_LIMIT_ISOLATION` (one rider cannot use up another's limit) and `LIVE_REOFFER_AFTER_COOLDOWN`.
+| `LIVE_RIDER_LIMIT_ISOLATION` | Pass (another rider's 403s did not use up the limit) |
+| `LIVE_REOFFER_AFTER_COOLDOWN` | Pass (new offer after cooldown, 1 pending) |
 
 ---
 
