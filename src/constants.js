@@ -20,6 +20,7 @@ const envSchema = z.object({
   RIDER_OFFLINE_SECONDS: z.coerce.number().int().positive().default(60),
   DISPATCH_MAX_NO_RIDER_RETRIES: z.coerce.number().int().min(0).default(6),
   DISPATCH_NO_RIDER_RETRY_MS: z.coerce.number().int().positive().default(5000),
+  DISPATCH_REOFFER_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(60),
   DISPATCH_SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(10000),
   DISPATCH_SWEEP_STALE_MS: z.coerce.number().int().positive().default(60000),
   DISPATCH_SURGE_CACHE_MS: z.coerce.number().int().positive().default(5000),
@@ -50,6 +51,8 @@ export const DISPATCH_OFFER_TTL_SECONDS = env.DISPATCH_OFFER_TTL_SECONDS;
 export const RIDER_OFFLINE_SECONDS = env.RIDER_OFFLINE_SECONDS;
 export const DISPATCH_MAX_NO_RIDER_RETRIES = env.DISPATCH_MAX_NO_RIDER_RETRIES;
 export const DISPATCH_NO_RIDER_RETRY_MS = env.DISPATCH_NO_RIDER_RETRY_MS;
+export const DISPATCH_REOFFER_COOLDOWN_SECONDS =
+  env.DISPATCH_REOFFER_COOLDOWN_SECONDS;
 export const DISPATCH_SWEEP_INTERVAL_MS = env.DISPATCH_SWEEP_INTERVAL_MS;
 export const DISPATCH_SWEEP_STALE_MS = env.DISPATCH_SWEEP_STALE_MS;
 export const DISPATCH_SURGE_CACHE_MS = env.DISPATCH_SURGE_CACHE_MS;

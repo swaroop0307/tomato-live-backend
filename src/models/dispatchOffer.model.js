@@ -88,6 +88,19 @@ export function listOfferedRiderIdsForOrder(orderId, tx = prisma) {
   });
 }
 
+export function listOrderOfferHistory(orderId, tx = prisma) {
+  return tx.dispatchOffer.findMany({
+    where: { orderId },
+    select: {
+      riderId: true,
+      status: true,
+      respondedAt: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
 export function countOffersForOrder(orderId, tx = prisma) {
   return tx.dispatchOffer.count({
     where: { orderId },

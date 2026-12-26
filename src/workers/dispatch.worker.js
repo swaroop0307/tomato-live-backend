@@ -6,6 +6,7 @@ import {
   DISPATCH_NO_RIDER_RETRY_MS,
   DISPATCH_OFFER_TTL_SECONDS,
   DISPATCH_RADIUS_KM,
+  DISPATCH_REOFFER_COOLDOWN_SECONDS,
   DISPATCH_SWEEP_STALE_MS,
   env,
 } from "../constants.js";
@@ -16,7 +17,7 @@ import {
   countPendingOffersByRiderIds,
   createDispatchOffer,
   findActiveOfferByOrderId,
-  listOfferedRiderIdsForOrder,
+  listOrderOfferHistory,
 } from "../models/dispatchOffer.model.js";
 import { createOrderEvent } from "../models/orderEvent.model.js";
 import { findRidersByIds } from "../models/rider.model.js";
@@ -40,7 +41,7 @@ async function handleDispatchOrder(job) {
   const { orderId, attempt = 0 } = job.data;
   const now = new Date();
 
-  const [order, existingActiveOffer, previousOffers, surge] = await Promise.all([
+  const [order, existingActiveOffer, offerHistory, surge] = await Promise.all([
     prisma.order.findUnique({
       where: { id: orderId },
       include: {
@@ -50,7 +51,7 @@ async function handleDispatchOrder(job) {
       },
     }),
     findActiveOfferByOrderId(orderId, now),
-    listOfferedRiderIdsForOrder(orderId),
+    listOrderOfferHistory(orderId),
     getSurgeSnapshot(),
   ]);
 
@@ -63,7 +64,39 @@ async function handleDispatchOrder(job) {
     return;
   }
 
-  const excludeIds = previousOffers.map((row) => row.riderId);
+  // Classify each previously offered rider by their latest offer.
+  // Never-offered riders are always preferred; REJECTED/EXPIRED riders become
+  // eligible again only after DISPATCH_REOFFER_COOLDOWN_SECONDS.
+  const cooldownCutoffMs =
+    now.getTime() - DISPATCH_REOFFER_COOLDOWN_SECONDS * 1000;
+  const latestOfferByRider = new Map();
+  const pendingRiderIds = new Set();
+  for (const row of offerHistory) {
+    if (row.status === "PENDING") {
+      pendingRiderIds.add(row.riderId);
+    }
+    if (!latestOfferByRider.has(row.riderId)) {
+      latestOfferByRider.set(row.riderId, row);
+    }
+  }
+
+  const excludeIds = [];
+  const reofferEligibleIds = new Set();
+  for (const [riderId, latest] of latestOfferByRider.entries()) {
+    if (pendingRiderIds.has(riderId)) {
+      excludeIds.push(riderId);
+      continue;
+    }
+    const endedAtMs = (latest.respondedAt ?? latest.createdAt).getTime();
+    if (
+      (latest.status === "REJECTED" || latest.status === "EXPIRED") &&
+      endedAtMs < cooldownCutoffMs
+    ) {
+      reofferEligibleIds.add(riderId);
+      continue;
+    }
+    excludeIds.push(riderId);
+  }
 
   const nearbyCandidates = await findNearestOnlineRiderIds({
     lat: order.restaurant.lat,
@@ -106,7 +139,8 @@ async function handleDispatchOrder(job) {
 
   // Cheap pre-filter + route-aware batch scoring (no locks yet). The real,
   // race-free capacity check happens under a row lock in tryCreateOffer().
-  const viable = [];
+  const preferredViable = [];
+  const reofferViable = [];
   for (const candidate of nearbyCandidates) {
     const rider = ridersById.get(candidate.riderId);
     const pending = pendingByRider.get(candidate.riderId) ?? 0;
@@ -127,13 +161,20 @@ async function handleDispatchOrder(job) {
       continue;
     }
 
-    viable.push({
+    const entry = {
       ...candidate,
       score: scored.score,
       batchInfo: scored.batchInfo,
-    });
+    };
+    if (reofferEligibleIds.has(candidate.riderId)) {
+      reofferViable.push(entry);
+    } else {
+      preferredViable.push(entry);
+    }
   }
-  viable.sort((a, b) => a.score - b.score);
+  preferredViable.sort((a, b) => a.score - b.score);
+  reofferViable.sort((a, b) => a.score - b.score);
+  const viable = [...preferredViable, ...reofferViable];
 
   const offerTtlMs = DISPATCH_OFFER_TTL_SECONDS * 1000;
   let createdOffer = null;

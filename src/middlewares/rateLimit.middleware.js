@@ -106,12 +106,18 @@ export const riderLocationRateLimiter = createRateLimiter({
   name: "rider-location",
   windowMs: 60_000,
   max: 60,
-  keyGenerator: (req) => `rider:${req.params.id || req.user?.id || req.ip}`,
+  keyGenerator: (req) =>
+    req.user?.id
+      ? `rider:${req.user.id}`
+      : `ip:${req.ip || req.socket?.remoteAddress || "unknown"}`,
 });
 
 export const riderOffersRateLimiter = createRateLimiter({
   name: "rider-offers",
   windowMs: 60_000,
   max: 180,
-  keyGenerator: (req) => `rider:${req.params.id || req.user?.id || req.ip}`,
+  keyGenerator: (req) =>
+    req.user?.id
+      ? `rider:${req.user.id}`
+      : `ip:${req.ip || req.socket?.remoteAddress || "unknown"}`,
 });

@@ -258,6 +258,136 @@ try {
   console.log(
     `LIVE_RATE_LIMIT: PASS (ok=${okCount}, limited429=${limited.length}, retryAfter=${sample429.headers.get("retry-after")}s)`
   );
+
+  // ------------------------------------------------------------------
+  // 5) Rider rate limit bucket isolation: A calling B's URL gets 403
+  //    and does NOT consume B's quota
+  // ------------------------------------------------------------------
+  const isoEv = await api("POST", "/api/eval/actors", {
+    body: { riders: 2, restaurants: 0, customers: 0, near, rider_capacity: 2 },
+  });
+  assert.equal(isoEv.status, 201);
+  const [riderA, riderB] = isoEv.body.riders;
+
+  const bBefore = await api("GET", `/api/riders/${riderB.id}/offers`, {
+    token: riderB.token,
+  });
+  assert.equal(bBefore.status, 200);
+  const bRemBefore = Number(bBefore.headers.get("x-ratelimit-remaining"));
+
+  // Rider A calls Rider B's URL 5 times -> all 403
+  for (let i = 0; i < 5; i += 1) {
+    const forbidden = await api("GET", `/api/riders/${riderB.id}/offers`, {
+      token: riderA.token,
+    });
+    assert.equal(forbidden.status, 403);
+    const forbiddenLoc = await api("POST", `/api/riders/${riderB.id}/location`, {
+      token: riderA.token,
+      body: near,
+    });
+    assert.equal(forbiddenLoc.status, 403);
+  }
+
+  const bAfter = await api("GET", `/api/riders/${riderB.id}/offers`, {
+    token: riderB.token,
+  });
+  assert.equal(bAfter.status, 200);
+  const bRemAfter = Number(bAfter.headers.get("x-ratelimit-remaining"));
+  assert.equal(
+    bRemAfter,
+    bRemBefore - 1,
+    `Expected rider B remaining to drop by only 1 (${bRemBefore} -> ${bRemBefore - 1}), got ${bRemAfter}`
+  );
+  console.log(
+    `LIVE_RIDER_LIMIT_ISOLATION: PASS (B remaining ${bRemBefore} -> ${bRemAfter} after A's 403s)`
+  );
+
+  // ------------------------------------------------------------------
+  // 6) Re-offer after cooldown: single rider rejects, is NOT re-offered
+  //    during cooldown, then IS offered again after cooldown elapses
+  // ------------------------------------------------------------------
+  const reofferCooldownSeconds = Number(
+    process.env.DISPATCH_REOFFER_COOLDOWN_SECONDS || 60
+  );
+  const reofferNear = {
+    lat: Number((8 + Math.random() * 16).toFixed(4)),
+    lng: Number((70 + Math.random() * 16).toFixed(4)),
+  };
+  const reEv = await api("POST", "/api/eval/actors", {
+    body: { riders: 1, restaurants: 1, customers: 1, near: reofferNear, rider_capacity: 2 },
+  });
+  assert.equal(reEv.status, 201);
+  const reRider = reEv.body.riders[0];
+  const reRest = reEv.body.restaurants[0];
+  const reCust = reEv.body.customers[0];
+
+  await api("POST", `/api/riders/${reRider.id}/location`, {
+    token: reRider.token,
+    body: reofferNear,
+  });
+
+  const reOrder = await makeReadyOrder({
+    customer: reCust,
+    restaurant: reRest,
+    near: reofferNear,
+    dropoffLat: reofferNear.lat + 0.01,
+    dropoffLng: reofferNear.lng,
+  });
+
+  const firstOffer = await waitFor(async () => {
+    const r = await api("GET", `/api/riders/${reRider.id}/offers`, {
+      token: reRider.token,
+    });
+    return r.body.offers?.find((o) => o.order_id === reOrder) ?? null;
+  });
+
+  const rejectRes = await api(
+    "POST",
+    `/api/riders/${reRider.id}/offers/${firstOffer.offer_id}/reject`,
+    { token: reRider.token }
+  );
+  assert.equal(rejectRes.status, 200);
+
+  // During cooldown, the rider must NOT immediately receive a new offer
+  await sleep(3000);
+  const duringCooldown = await api("GET", `/api/riders/${reRider.id}/offers`, {
+    token: reRider.token,
+  });
+  assert.equal(
+    duringCooldown.body.offers?.some((o) => o.order_id === reOrder),
+    false,
+    "Rider must not be re-offered before cooldown expires"
+  );
+
+  // Simulate cooldown elapsed on the rejected offer & ensure rider is fresh online
+  const pastDate = new Date(Date.now() - (reofferCooldownSeconds + 5) * 1000);
+  await prisma.dispatchOffer.update({
+    where: { id: firstOffer.offer_id },
+    data: { respondedAt: pastDate },
+  });
+  await api("POST", `/api/riders/${reRider.id}/location`, {
+    token: reRider.token,
+    body: reofferNear,
+  });
+
+  const reoffered = await waitFor(
+    async () => {
+      const r = await api("GET", `/api/riders/${reRider.id}/offers`, {
+        token: reRider.token,
+      });
+      return r.body.offers?.find((o) => o.order_id === reOrder) ?? null;
+    },
+    { timeoutMs: 25000, intervalMs: 500 }
+  );
+  assert.notEqual(reoffered.offer_id, firstOffer.offer_id);
+
+  const pendingCount = await prisma.dispatchOffer.count({
+    where: { orderId: reOrder, riderId: reRider.id, status: "PENDING" },
+  });
+  assert.equal(pendingCount, 1);
+  console.log(
+    `LIVE_REOFFER_AFTER_COOLDOWN: PASS (newOffer=${reoffered.offer_id}, pending=${pendingCount})`
+  );
 } finally {
   await Promise.allSettled(
     createdOrders.map(({ orderId, restaurantToken }) =>
