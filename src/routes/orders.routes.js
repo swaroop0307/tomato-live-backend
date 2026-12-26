@@ -17,6 +17,7 @@ import {
   requireAuth,
   requireRole,
 } from "../middlewares/auth.middleware.js";
+import { createOrderRateLimiter } from "../middlewares/rateLimit.middleware.js";
 
 const router = Router();
 
@@ -24,7 +25,7 @@ router.get("/:id/track", allowQueryToken, requireAuth, trackOrder);
 
 router.use(requireAuth);
 
-router.post("/", requireRole("CUSTOMER"), createOrder);
+router.post("/", requireRole("CUSTOMER"), createOrderRateLimiter, createOrder);
 router.get("/", listOrders);
 router.get("/:id", getOrderById);
 router.get("/:id/events", getOrderEvents);

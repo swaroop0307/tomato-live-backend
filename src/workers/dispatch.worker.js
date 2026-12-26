@@ -27,7 +27,9 @@ import {
   enqueueOrderDispatch,
   scheduleDispatchSweeper,
 } from "../queues/dispatch.queue.js";
+import { scoreDispatchCandidate } from "../services/batching.service.js";
 import { findNearestOnlineRiderIds } from "../services/location.service.js";
+import { getSurgeSnapshot } from "../services/surge.service.js";
 
 const { Prisma } = pkg;
 
@@ -38,7 +40,7 @@ async function handleDispatchOrder(job) {
   const { orderId, attempt = 0 } = job.data;
   const now = new Date();
 
-  const [order, existingActiveOffer, previousOffers] = await Promise.all([
+  const [order, existingActiveOffer, previousOffers, surge] = await Promise.all([
     prisma.order.findUnique({
       where: { id: orderId },
       include: {
@@ -49,6 +51,7 @@ async function handleDispatchOrder(job) {
     }),
     findActiveOfferByOrderId(orderId, now),
     listOfferedRiderIdsForOrder(orderId),
+    getSurgeSnapshot(),
   ]);
 
   if (
@@ -65,27 +68,72 @@ async function handleDispatchOrder(job) {
   const nearbyCandidates = await findNearestOnlineRiderIds({
     lat: order.restaurant.lat,
     lng: order.restaurant.lng,
-    radiusKm: DISPATCH_RADIUS_KM,
+    radiusKm: surge.searchRadiusKm ?? DISPATCH_RADIUS_KM,
     excludeIds,
   });
 
   const candidateIds = nearbyCandidates.map((candidate) => candidate.riderId);
-  // Count live PENDING offers too, so one nearby rider is not handed more
-  // offers than they can ever accept (accept would fail at capacity and the
-  // order would sit blocked until the offer expires).
-  const [riderRecords, pendingByRider] = await Promise.all([
+  // Count live PENDING offers and load active orders in parallel (0 extra WAN RTT)
+  // for capacity gating + route-aware 2-order batching.
+  const [riderRecords, pendingByRider, activeOrders] = await Promise.all([
     findRidersByIds(candidateIds),
     countPendingOffersByRiderIds(candidateIds, now),
+    candidateIds.length > 0
+      ? prisma.order.findMany({
+          where: {
+            riderId: { in: candidateIds },
+            status: { in: ["READY", "PICKED_UP"] },
+          },
+          select: {
+            id: true,
+            riderId: true,
+            pickupLat: true,
+            pickupLng: true,
+            dropoffLat: true,
+            dropoffLng: true,
+          },
+        })
+      : Promise.resolve([]),
   ]);
   const ridersById = new Map(riderRecords.map((rider) => [rider.id, rider]));
+  const activeOrdersByRider = new Map();
+  for (const activeOrder of activeOrders) {
+    if (!activeOrdersByRider.has(activeOrder.riderId)) {
+      activeOrdersByRider.set(activeOrder.riderId, []);
+    }
+    activeOrdersByRider.get(activeOrder.riderId).push(activeOrder);
+  }
 
-  // Cheap pre-filter (no locks): riders that look free right now. The real,
+  // Cheap pre-filter + route-aware batch scoring (no locks yet). The real,
   // race-free capacity check happens under a row lock in tryCreateOffer().
-  const viable = nearbyCandidates.filter((candidate) => {
+  const viable = [];
+  for (const candidate of nearbyCandidates) {
     const rider = ridersById.get(candidate.riderId);
     const pending = pendingByRider.get(candidate.riderId) ?? 0;
-    return rider && rider.activeOrdersCount + pending < rider.capacity;
-  });
+    if (!rider || rider.activeOrdersCount + pending >= rider.capacity) {
+      continue;
+    }
+
+    const scored = scoreDispatchCandidate({
+      candidate,
+      rider,
+      existingOrders: activeOrdersByRider.get(candidate.riderId) ?? [],
+      newOrder: order,
+      maxPickupKm: surge.maxPickupKm,
+      maxDetourKm: surge.maxDetourKm,
+    });
+    if (!scored) {
+      // Skip off-route busy rider whose detour exceeds threshold.
+      continue;
+    }
+
+    viable.push({
+      ...candidate,
+      score: scored.score,
+      batchInfo: scored.batchInfo,
+    });
+  }
+  viable.sort((a, b) => a.score - b.score);
 
   const offerTtlMs = DISPATCH_OFFER_TTL_SECONDS * 1000;
   let createdOffer = null;
@@ -96,6 +144,8 @@ async function handleDispatchOrder(job) {
       riderId: candidate.riderId,
       distanceKm: candidate.distanceKm,
       offerTtlMs,
+      batchInfo: candidate.batchInfo,
+      surge,
     });
     if (outcome.status === "CREATED") {
       createdOffer = outcome.offer;
@@ -128,7 +178,14 @@ async function handleDispatchOrder(job) {
  */
 const TX_OPTIONS = { maxWait: 10000, timeout: 15000 };
 
-async function tryCreateOffer({ orderId, riderId, distanceKm, offerTtlMs }) {
+async function tryCreateOffer({
+  orderId,
+  riderId,
+  distanceKm,
+  offerTtlMs,
+  batchInfo = null,
+  surge = null,
+}) {
   try {
     return await prisma.$transaction(async (tx) => {
       const txNow = new Date();
@@ -205,6 +262,21 @@ async function tryCreateOffer({ orderId, riderId, distanceKm, offerTtlMs }) {
             attemptNumber,
             distanceKm,
             expiresAt: expiresAt.toISOString(),
+            batched: Boolean(batchInfo),
+            ...(batchInfo
+              ? {
+                  existingOrderId: batchInfo.existingOrderId,
+                  pickupDistKm: batchInfo.pickupDistKm,
+                  detourKm: batchInfo.detourKm,
+                }
+              : {}),
+            ...(surge
+              ? {
+                  surgeLevel: surge.surgeLevel,
+                  surgeMultiplier: surge.surgeMultiplier,
+                  searchRadiusKm: surge.searchRadiusKm,
+                }
+              : {}),
           },
         },
         tx

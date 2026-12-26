@@ -956,5 +956,47 @@ export const openapiSpec = {
         },
       },
     },
+    "/api/dispatch/surge": {
+      get: {
+        tags: ["Dispatch"],
+        summary: "Get live surge pricing & dispatch scaling snapshot",
+        description:
+          "Computes demand-to-supply ratio from online riders (Redis) and unassigned READY orders (Postgres), cached in Redis for 5s. Returns dynamic surgeMultiplier, searchRadiusKm, and batching corridor thresholds. Pass `?fresh=true` to bypass cache.",
+        parameters: [
+          {
+            name: "fresh",
+            in: "query",
+            required: false,
+            schema: { type: "boolean", default: false },
+          },
+        ],
+        responses: {
+          200: {
+            description: "Current surge snapshot",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    surgeLevel: {
+                      type: "string",
+                      enum: ["LOW", "NORMAL", "HIGH", "SURGE"],
+                    },
+                    surgeMultiplier: { type: "number", example: 1.5 },
+                    searchRadiusKm: { type: "number", example: 8 },
+                    maxPickupKm: { type: "number", example: 3.5 },
+                    maxDetourKm: { type: "number", example: 4.0 },
+                    demandRatio: { type: "number", example: 1.25 },
+                    pendingReadyOrders: { type: "integer" },
+                    onlineRiders: { type: "integer" },
+                    computedAt: { type: "string", format: "date-time" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
   },
 };

@@ -9,6 +9,7 @@
     "format": "prettier --write src",
     "test": "vitest run",
     "test:races": "node --test tests/integration/dispatch-races.race.mjs",
+    "test:bonus": "node scripts/test-bonus.mjs",
     "simulate": "node scripts/simulate.mjs",
     "prisma:generate": "prisma generate"
   },

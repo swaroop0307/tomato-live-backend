@@ -11,6 +11,7 @@ import {
   notFoundHandler,
 } from "./middlewares/error.middleware.js";
 import { authRouter } from "./routes/auth.routes.js";
+import { dispatchRouter } from "./routes/dispatch.routes.js";
 import { evalRouter } from "./routes/eval.routes.js";
 import { ordersRouter } from "./routes/orders.routes.js";
 import { paymentsRouter } from "./routes/payments.routes.js";
@@ -57,6 +58,7 @@ app.get("/health", async (_req, res) => {
 });
 
 app.use("/api/auth", authRouter);
+app.use("/api/dispatch", dispatchRouter);
 app.use("/api/orders", ordersRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/riders", ridersRouter);
