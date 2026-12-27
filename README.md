@@ -12,6 +12,36 @@ Backend for food delivery dispatch and the order lifecycle: when food is ready, 
 
 ---
 
+## Feature status
+
+| Feature | Status | How it was checked |
+|---|---|---|
+| M1 Auth and roles | Done | Used by the race tests and simulator (no dedicated test) |
+| M2 State machine, idempotency | Done | Race test 1, simulator |
+| M3 Rider locations | Done | Simulator (pings); 60 s offline rule has no dedicated test |
+| M4 Dispatch | Done | Race tests 2 to 5, simulator. 300 orders in 2 minutes not yet tested |
+| M5 Live tracking, ETA | Done | Simulator SSE sample |
+| M6 Signed payments | Done | Used by tests and simulator; forged requests have no dedicated test |
+| M7 AI support | Done | No automated test |
+| G1 Race tests | Done | 5/5 pass |
+| G2 Simulator | Done | 200/200 delivered (run before the latest changes) |
+| Bonus: batching, surge, rate limiting | Done | `test:bonus` 6/6 pass |
+
+## Test logins
+
+Demo accounts on the live server. Log in with `POST /api/auth/login`, then send `Authorization: Bearer <token>`.
+
+| Role | Email | Password |
+|---|---|---|
+| Customer | `demo.customer@tomato.test` | `TomatoDemo@2026` |
+| Restaurant | `demo.restaurant@tomato.test` | `TomatoDemo@2026` |
+| Rider | `demo.rider@tomato.test` | `TomatoDemo@2026` |
+| Admin | `demo.admin@tomato.test` | `TomatoDemo@2026` |
+
+Design, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
 ## 1. Architecture
 
 One deployable Node.js service (plain JavaScript, ESM).
@@ -307,3 +337,15 @@ curl -N -H "Authorization: Bearer <CUSTOMER_TOKEN>" $BASE/api/orders/<ORDER_ID>/
 | Limiter failure | Fails open so a Redis error never blocks orders | Alerting |
 | Surge endpoint | Public, and `?fresh=true` bypasses the cache | Require auth or remove the flag |
 | Redis eviction | Development Redis uses `volatile-lru` | `noeviction` in production |
+
+---
+
+## 8. AI usage log
+
+| Where | Who | How it was checked |
+|---|---|---|
+| Code structure and core logic decisions | Me | Race tests, simulator |
+| Writing most of the code | Gemini | Race tests, simulator |
+| Code review: proxy, rider rate limit and re-offer problems | Claude | `test:races`, `test:bonus` |
+| README and ARCHITECTURE drafts | Claude | Compared with the code |
+| Inside the product: support answers | Gemini (optional) | Status guard with template fallback |
