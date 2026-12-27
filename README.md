@@ -19,7 +19,7 @@ Backend for food delivery dispatch and the order lifecycle: when food is ready, 
 | M1 Auth and roles | Done | Used by the race tests and simulator (no dedicated test) |
 | M2 State machine, idempotency | Done | Race test 1, simulator |
 | M3 Rider locations | Done | Simulator (pings); 60 s offline rule has no dedicated test |
-| M4 Dispatch | Done | Race tests 2 to 5, simulator. 300 orders in 2 minutes not yet tested |
+| M4 Dispatch | Done | Race tests 2 to 5, simulator. 300 orders in 2 minutes: 300/300 delivered on the live deployment |
 | M5 Live tracking, ETA | Done | Simulator SSE sample |
 | M6 Signed payments | Done | Used by tests and simulator; forged requests have no dedicated test |
 | M7 AI support | Done | No automated test |
@@ -229,7 +229,20 @@ Recorded from development runs against Neon Singapore, from a machine in Hyderab
 | SSE sample | 5/5 streams, 37 events | 5/5 streams, 37 events |
 | Duplicate accepts / capacity breaches / missing assignment events | 0 / 0 / 0 | 0 / 0 / 0 |
 
-Dispatch latency in the full run (`READY → accepted`) was p50/p95/max 99.8 / 202.8 / 275.9 s. The likely main cause is the ~450 ms round trip per query between India and Singapore. Running in the same region should reduce it sharply; this has not been measured.
+Dispatch latency in the full run (`READY → accepted`) was p50/p95/max 99.8 / 202.8 / 275.9 s. The likely main cause is the ~450 ms round trip per query between India and Singapore. The later live run in Singapore (below) was much faster.
+
+### Live deployment run: 300 orders in 2 minutes
+
+`scripts/simulate.mjs --orders=300 --pace-ms=120000` against the Render deployment (Singapore), with the simulator running from India.
+
+| Metric | Result |
+|---|---|
+| Orders delivered | 300/300 (`failed=0`) |
+| HTTP 4xx/5xx | 0 |
+| Location pings (errors) | 4,485 (0), p50/p95/max 391 / 764 / 1,774 ms |
+| Dispatch latency (`READY → accepted`) p50/p95/max | 25.8 / 49.9 / 103.7 s |
+| SSE sample | 5/5 streams, 35 events |
+| Duplicate accepts / capacity breaches / missing assignment events | 0 / 0 / 0 |
 
 ### Bonus: `npm run test:bonus` (6/6 pass)
 
