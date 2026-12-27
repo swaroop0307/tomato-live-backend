@@ -195,7 +195,7 @@ Fixed window in one atomic Lua script (`INCR`, `PEXPIRE`, `PTTL`). Returns `429 
 | Bucket | Limit per minute | Keyed by |
 |---|---|---|
 | `auth` | 30 | IP |
-| `orders-create` | 40 | User |
+| `orders-create` | 300 | User |
 | `support-ask` | 20 | User |
 | `rider-location` | 60 | Authenticated user |
 | `rider-offers` | 180 | Authenticated user |

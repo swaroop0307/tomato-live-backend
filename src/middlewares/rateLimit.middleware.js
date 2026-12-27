@@ -93,7 +93,7 @@ export const authRateLimiter = createRateLimiter({
 export const createOrderRateLimiter = createRateLimiter({
   name: "orders-create",
   windowMs: 60_000,
-  max: 40,
+  max: 300,
 });
 
 export const supportRateLimiter = createRateLimiter({
